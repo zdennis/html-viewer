@@ -14,6 +14,11 @@ const RECENT_MAX = 10;
 let mainWindow = null;
 let targetUrl = null;
 let rawTarget = null;
+// Accumulate mode lives with the running session's process: the invocation that
+// starts the session sets it, and later invocations delivered through the
+// single-instance lock accumulate instead of replacing. Not persisted, so once
+// the window closes a fresh invocation starts a normal replace session.
+let accumulateMode = false;
 
 // ── Navigation history ─────────────────────────────────────────────────────
 
@@ -42,6 +47,10 @@ function parseExitAfterDelay(argv) {
   if (idx === -1) return null;
   const val = parseInt(argv[idx + 1], 10);
   return isNaN(val) ? null : val;
+}
+
+function parseAccumulate(argv) {
+  return argv.includes('--accumulate');
 }
 
 function parseSessionName(argv) {
@@ -530,6 +539,7 @@ if (!gotLock) {
     const userArgs = process.argv.slice(2);
     const rawArg = parseFileArg(userArgs);
     const exitDelay = parseExitAfterDelay(userArgs);
+    accumulateMode = parseAccumulate(userArgs);
     buildMenu();
     createWindow(rawArg || null);
 
