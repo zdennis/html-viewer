@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset:; connect-src 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset:; connect-src 'none'; frame-src file: data:;">
   <title>HTML Viewer</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -99,6 +99,67 @@
       width: 100%;
       height: calc(100% - 36px);
       border: none;
+    }
+
+    /* ── Accumulate stack ── */
+
+    #accumulate-stack {
+      position: fixed;
+      top: 36px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      overflow-y: auto;
+      display: none;
+      padding: 8px 8px 16px 8px;
+      background: #fafafa;
+    }
+
+    #accumulate-stack.active {
+      display: block;
+    }
+
+    .acc-entry {
+      display: block;
+      width: 100%;
+      border: 1px solid #d0d0d0;
+      border-radius: 6px;
+      background: #fff;
+      margin-bottom: 8px;
+    }
+
+    #accumulate-empty {
+      display: none;
+      padding: 48px 24px;
+      text-align: center;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      color: #888;
+      user-select: none;
+    }
+
+    #accumulate-stack.is-empty #accumulate-empty {
+      display: block;
+    }
+
+    #accumulate-empty .acc-empty-title {
+      font-size: 15px;
+      font-weight: 500;
+      color: #555;
+      margin-bottom: 6px;
+    }
+
+    #accumulate-empty .acc-empty-hint {
+      font-size: 12px;
+      font-family: ui-monospace, Menlo, monospace;
+      color: #999;
+    }
+
+    .acc-entry-error {
+      padding: 24px;
+      text-align: center;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 13px;
+      color: #555;
     }
 
     #session-badge {
@@ -243,6 +304,13 @@
   <div id="nav-popup"></div>
 
   <webview id="webview" allowpopups></webview>
+
+  <div id="accumulate-stack" class="is-empty">
+    <div id="accumulate-empty">
+      <div class="acc-empty-title">Accumulate session</div>
+      <div class="acc-empty-hint">html-viewer &lt;file-or-url&gt;</div>
+    </div>
+  </div>
 
   <div id="not-found" style="display:none; position:fixed; top:36px; left:0; right:0; bottom:0;
     background:#fff; z-index:500; align-items:center; justify-content:center; flex-direction:column;

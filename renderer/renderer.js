@@ -179,6 +179,102 @@ async function loadInitialUrl() {
 
 loadInitialUrl();
 
+// ── Accumulate mode ─────────────────────────────────────────────────────────
+
+const stack = document.getElementById('accumulate-stack');
+// Sandboxed cross-origin iframes hide their document from us, so there is no
+// readable scrollHeight; entries get a fixed height and scroll internally
+// unless they can report otherwise. Webview entries (URLs) are measured like
+// the replace-mode webview.
+const IFRAME_DEFAULT_HEIGHT = 480;
+let inAccumulateMode = false;
+let accMaxId = 0;
+const accEntries = new Map(); // id -> { el, raw, url, kind }
+
+function classifyEntry(raw) {
+  if (raw && /^https?:\/\//.test(raw)) return 'url';
+  if (isMarkdownFile(raw)) return 'markdown';
+  return 'file';
+}
+
+async function resolveEntrySrc(kind, resolvedUrl, raw) {
+  if (kind === 'markdown') {
+    const filePath = decodeURIComponent(new URL(resolvedUrl).pathname);
+    const html = await window.electronAPI.renderMarkdown(filePath);
+    return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+  }
+  return resolvedUrl;
+}
+
+function createAccEntry(id, resolvedUrl, raw) {
+  const kind = classifyEntry(raw);
+  let el;
+  if (kind === 'url') {
+    // A webview is a top-level frame: X-Frame-Options / frame-ancestors cannot
+    // blank it the way they would blank an iframe, and it inherits the
+    // did-attach-webview external-link interception wired in main.js.
+    el = document.createElement('webview');
+    el.setAttribute('allowpopups', '');
+    el.setAttribute('src', resolvedUrl);
+  } else if (kind === 'file') {
+    // No allow-same-origin: a file: entry must not reach the parent document
+    // or its storage. No allow-popups: no window.open.
+    el = document.createElement('iframe');
+    el.setAttribute('sandbox', 'allow-scripts allow-forms');
+    el.setAttribute('src', resolvedUrl);
+    el.style.height = `${IFRAME_DEFAULT_HEIGHT}px`;
+  } else {
+    // Markdown: our own sanitized static HTML; bare sandbox = no scripts,
+    // in-frame link navigation still works.
+    el = document.createElement('iframe');
+    el.setAttribute('sandbox', '');
+    el.style.height = `${IFRAME_DEFAULT_HEIGHT}px`;
+  }
+  el.className = 'acc-entry';
+  el.dataset.entryId = String(id);
+  el.dataset.raw = raw;
+  el.dataset.kind = kind;
+  return el;
+}
+
+function toggleStackEmpty() {
+  stack.classList.toggle('is-empty', accEntries.size === 0);
+}
+
+function addAccumulateEntry(id, resolvedUrl, raw, { scrollToTop = true } = {}) {
+  const kind = classifyEntry(raw);
+  const el = createAccEntry(id, resolvedUrl, raw);
+  accEntries.set(id, { el, raw, url: resolvedUrl, kind });
+  accMaxId = Math.max(accMaxId, id);
+  stack.prepend(el);
+  toggleStackEmpty();
+  resolveEntrySrc(kind, resolvedUrl, raw).then(src => {
+    if (accEntries.get(id)?.el === el) el.setAttribute('src', src);
+  }).catch(() => markAccEntryFailed(id, raw));
+  if (scrollToTop) stack.scrollTop = 0;
+  return el;
+}
+
+function markAccEntryFailed(id, raw) {
+  const entry = accEntries.get(id);
+  if (!entry || entry.failed) return;
+  entry.failed = true;
+  const note = document.createElement('div');
+  note.className = 'acc-entry-error';
+  note.textContent = `Could not load: ${raw}`;
+  entry.el.replaceWith(note);
+  entry.el = note;
+}
+
+function enterAccumulateMode() {
+  if (inAccumulateMode) return;
+  inAccumulateMode = true;
+  webview.style.display = 'none';
+  notFound.style.display = 'none';
+  stack.classList.add('active');
+  toggleStackEmpty();
+}
+
 webview.addEventListener('context-menu', async (e) => {
   const params = e.params;
   let selectionHtml = '';
