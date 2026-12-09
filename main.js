@@ -254,7 +254,7 @@ function watchFile(raw) {
   const abs = path.resolve(raw);
   try {
     fileWatcher = fs.watch(abs, () => {
-      if (mainWindow) mainWindow.webContents.send('reload-webview', { filePath: abs });
+      if (mainWindow) mainWindow.webContents.send('reload-webview', { filePath: abs, url: targetUrl });
     });
   } catch (_) {}
 }
@@ -477,13 +477,13 @@ function openInDefaultBrowser() {
   }
 }
 
-ipcMain.handle('show-context-menu', (event, { selectionText, selectionHtml, linkURL }) => {
+ipcMain.handle('show-context-menu', (event, { selectionText, selectionHtml, linkURL, entryId }) => {
   const hasSelection = selectionText && selectionText.trim().length > 0;
   const hasLink = Boolean(linkURL);
   const template = [
     {
       label: 'Reload',
-      click() { event.sender.send('reload-webview'); },
+      click() { event.sender.send('reload-webview', { entryId: entryId ?? null }); },
     },
     {
       label: 'Open in Default Browser',

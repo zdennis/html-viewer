@@ -66,6 +66,7 @@ function closeNavPopup() {
 }
 
 async function showNavPopup(btn, direction) {
+  if (inAccumulateMode) return; // the stack is not a visit history
   const { history, index } = await window.electronAPI.getNavHistory();
   if (history.length === 0) return;
 
@@ -131,6 +132,7 @@ function attachNavBtn(btn, direction, navFn) {
 
   btn.addEventListener('click', async () => {
     if (didLongPress) return;
+    if (inAccumulateMode) return; // back/forward don't apply to the stack
     await navFn();
   });
 }
@@ -150,7 +152,7 @@ function showNotFound(rawPath) {
 
 function hideNotFound() {
   notFound.style.display = 'none';
-  webview.style.display = '';
+  webview.style.display = inAccumulateMode ? 'none' : '';
 }
 
 function isMarkdownFile(raw) {
@@ -218,7 +220,7 @@ function createAccEntry(id, resolvedUrl, raw) {
     el.setAttribute('allowpopups', '');
     el.setAttribute('src', resolvedUrl);
     el.style.height = `${IFRAME_DEFAULT_HEIGHT}px`; // replaced by measurement
-    attachContextMenu(el);
+    attachContextMenu(el, id);
     el.addEventListener('did-fail-load', (e) => {
       if (e.errorCode === -3) return; // aborted/cancelled, not an error
       markAccEntryFailed(id, raw);
@@ -270,7 +272,7 @@ function updateStackHeight() {
 function addAccumulateEntry(id, resolvedUrl, raw, { scrollToTop = true } = {}) {
   const kind = classifyEntry(raw);
   const el = createAccEntry(id, resolvedUrl, raw);
-  accEntries.set(id, { el, raw, url: resolvedUrl, kind });
+  accEntries.set(id, { id, el, raw, url: resolvedUrl, kind });
   accMaxId = Math.max(accMaxId, id);
   stack.prepend(el);
   toggleStackEmpty();
@@ -337,7 +339,7 @@ window.electronAPI.onAccumulateUrl((entry) => {
 
 loadInitialUrl();
 
-function attachContextMenu(el) {
+function attachContextMenu(el, entryId = null) {
   el.addEventListener('context-menu', async (e) => {
     const params = e.params;
     let selectionHtml = '';
@@ -374,6 +376,7 @@ function attachContextMenu(el) {
     selectionText: params.selectionText || '',
     selectionHtml,
     linkURL: params.linkURL || '',
+    entryId,
   });
   });
 }
@@ -453,20 +456,68 @@ function hideReloadToast() {
   reloadToast.classList.remove('visible');
 }
 
-window.electronAPI.onReload(({ filePath } = {}) => {
-  pendingReloadMessage = filePath
+function showReloadToast(message) {
+  reloadToast.textContent = message;
+  reloadToast.classList.add('visible');
+  clearTimeout(reloadToastTimer);
+  reloadToastTimer = setTimeout(hideReloadToast, 3000);
+}
+
+// The single-slot watcher follows the newest target; a change reloads only the
+// entry it belongs to. Menu/context-menu Reload without a file change reloads
+// the targeted entry, or the newest one.
+function findAccEntry({ entryId, url } = {}) {
+  if (typeof entryId === 'number' && accEntries.has(entryId)) return accEntries.get(entryId);
+  if (url) {
+    for (const entry of accEntries.values()) {
+      if (entry.url === url) return entry;
+    }
+  }
+  return null;
+}
+
+function newestAccEntry() {
+  let newest = null;
+  for (const entry of accEntries.values()) {
+    if (!newest || entry.id > newest.id) newest = entry;
+  }
+  return newest;
+}
+
+async function reloadAccEntry(entry, message) {
+  const stored = accEntries.get(entry.id);
+  if (!stored || stored.el !== entry.el) return;
+  if (entry.kind === 'url') {
+    entry.el.reload();
+  } else {
+    try {
+      const src = await resolveEntrySrc(entry.kind, entry.url, entry.raw);
+      if (accEntries.get(entry.id)?.el === entry.el) entry.el.setAttribute('src', src);
+    } catch (_) {
+      markAccEntryFailed(entry.id, entry.raw);
+      return;
+    }
+  }
+  showReloadToast(message);
+}
+
+window.electronAPI.onReload(({ filePath, url, entryId } = {}) => {
+  const message = filePath
     ? `Reloaded. ${filePath} changed on disk.`
     : 'Reloaded. File changed on disk.';
+  if (inAccumulateMode) {
+    const entry = findAccEntry({ entryId, url }) || newestAccEntry();
+    if (entry) reloadAccEntry(entry, message);
+    return;
+  }
+  pendingReloadMessage = message;
   webview.reload();
 });
 
 webview.addEventListener('did-finish-load', () => {
   if (!pendingReloadMessage) return;
-  reloadToast.textContent = pendingReloadMessage;
+  showReloadToast(pendingReloadMessage);
   pendingReloadMessage = null;
-  reloadToast.classList.add('visible');
-  clearTimeout(reloadToastTimer);
-  reloadToastTimer = setTimeout(hideReloadToast, 3000);
 }, true);
 
 // Keyboard shortcuts (supplement the menu accelerators for the webview context)
@@ -475,7 +526,15 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '=' || e.key === '+') { e.preventDefault(); applyZoom('in'); }
   else if (e.key === '-')             { e.preventDefault(); applyZoom('out'); }
   else if (e.key === '0')             { e.preventDefault(); applyZoom('reset'); }
-  else if (e.key === 'r')             { e.preventDefault(); webview.reload(); }
+  else if (e.key === 'r') {
+    e.preventDefault();
+    if (inAccumulateMode) {
+      const entry = newestAccEntry();
+      if (entry) reloadAccEntry(entry, 'Reloaded.');
+    } else {
+      webview.reload();
+    }
+  }
 });
 
 // ── Expand from corner ─────────────────────────────────────────────────────
