@@ -66,6 +66,25 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 
+// Normalize flag/value pairs to '=' form. When a second html-viewer process
+// starts, Electron injects its own Chromium switches into the argv the first
+// process receives, which separates a space-form value from its flag before
+// main.js parses it ('--session smoke-acc file' arrived as
+// '--session --allow-file-access-from-files ... smoke-acc'). '=' pairs are
+// atomic and survive the reordering.
+const normalizedArgs = [];
+for (let i = 0; i < args.length; i++) {
+  if ((args[i] === '--session' || args[i] === '-s') && args[i + 1]) {
+    normalizedArgs.push(`--session=${args[i + 1]}`);
+    i++;
+  } else if (args[i] === '--exit-after-delay' && args[i + 1]) {
+    normalizedArgs.push(`--exit-after-delay=${args[i + 1]}`);
+    i++;
+  } else {
+    normalizedArgs.push(args[i]);
+  }
+}
+
 const userDataDir = path.join(os.homedir(), '.html-viewer', 'sessions', sessionName);
 
 const electronBin = require('electron');
@@ -75,7 +94,7 @@ const child = spawn(electronBin, [
   `--user-data-dir=${userDataDir}`,
   appDir,
   `--viewer-session=${sessionName}`,
-  ...args,
+  ...normalizedArgs,
 ], {
   detached: true,
   stdio: 'ignore',

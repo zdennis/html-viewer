@@ -19,6 +19,10 @@ let rawTarget = null;
 // single-instance lock accumulate instead of replacing. Not persisted, so once
 // the window closes a fresh invocation starts a normal replace session.
 let accumulateMode = false;
+// Entries accumulate oldest→newest; each carries a monotonic id so a renderer
+// that boots mid-session (get-url) can dedupe against pushes it already got.
+let accumulateEntries = [];
+let accumulateSeq = 0;
 
 // ── Navigation history ─────────────────────────────────────────────────────
 
@@ -43,6 +47,12 @@ function sendNavState() {
 // ── CLI arg helpers ────────────────────────────────────────────────────────
 
 function parseExitAfterDelay(argv) {
+  // Accept both '--exit-after-delay=N' (bin normalization) and the space form
+  const pair = argv.find(a => a.startsWith('--exit-after-delay='));
+  if (pair) {
+    const val = parseInt(pair.slice('--exit-after-delay='.length), 10);
+    if (!isNaN(val)) return val;
+  }
   const idx = argv.indexOf('--exit-after-delay');
   if (idx === -1) return null;
   const val = parseInt(argv[idx + 1], 10);
@@ -59,10 +69,12 @@ function parseSessionName(argv) {
 }
 
 function parseFileArg(argv) {
-  // Skip the value that follows --session or -s so it isn't mistaken for a file path
+  // Skip the values that follow --session/-s and --exit-after-delay so they
+  // aren't mistaken for a file path
   const skip = new Set();
   for (let i = 0; i < argv.length; i++) {
-    if ((argv[i] === '--session' || argv[i] === '-s') && argv[i + 1]) {
+    const isFlagWithValue = argv[i] === '--session' || argv[i] === '-s' || argv[i] === '--exit-after-delay';
+    if (isFlagWithValue && argv[i + 1]) {
       skip.add(argv[i + 1]);
     }
   }
@@ -125,7 +137,7 @@ function buildMenu() {
         ...recent.map(entry => ({
           label: entry.length > 60 ? '…' + entry.slice(-57) : entry,
           click() {
-            loadUrlInWindow(entry);
+            openTarget(entry);
           },
         })),
         { type: 'separator' },
@@ -266,6 +278,42 @@ function loadUrlInWindow(raw, isNavigation = false) {
   }
 }
 
+// Prepend a target to the running session's accumulate stack. The single-slot
+// file watcher follows the newest target, matching replace mode; nav history
+// does not apply — the stack is not a visit history.
+function accumulateInWindow(raw) {
+  const resolved = resolveTarget(raw);
+  if (!resolved) return;
+  targetUrl = resolved;
+  rawTarget = raw;
+  watchFile(raw);
+  addRecent(raw);
+  buildMenu();
+  const entry = { id: ++accumulateSeq, url: resolved, raw };
+  accumulateEntries.push(entry);
+  if (mainWindow) mainWindow.webContents.send('accumulate-url', entry);
+}
+
+// Convert a running replace-mode session: the page it currently shows becomes
+// the bottom entry of the stack. With nothing loaded yet the stack starts
+// empty. An explicit --accumulate must not be silently dropped (Q2/Q9), so a
+// flag-only invocation converts and adds nothing.
+function convertToAccumulate() {
+  if (accumulateMode) return;
+  accumulateMode = true;
+  if (targetUrl) {
+    accumulateEntries.push({ id: ++accumulateSeq, url: targetUrl, raw: rawTarget });
+  }
+  if (mainWindow) {
+    mainWindow.webContents.send('accumulate-mode', { entries: accumulateEntries });
+  }
+}
+
+function openTarget(raw) {
+  if (accumulateMode) accumulateInWindow(raw);
+  else loadUrlInWindow(raw);
+}
+
 function createWindow(initialTarget) {
   BrowserWindow.getAllWindows().forEach(w => w.show());
 
@@ -276,9 +324,13 @@ function createWindow(initialTarget) {
     targetUrl = resolveTarget(initialTarget);
     rawTarget = initialTarget;
     watchFile(initialTarget);
-    pushNav(targetUrl, initialTarget);
     addRecent(initialTarget);
     buildMenu();
+    if (accumulateMode) {
+      accumulateEntries.push({ id: ++accumulateSeq, url: targetUrl, raw: initialTarget });
+    } else {
+      pushNav(targetUrl, initialTarget);
+    }
   }
 
   mainWindow = new BrowserWindow({
@@ -323,7 +375,14 @@ function createWindow(initialTarget) {
 
 // ── IPC handlers ───────────────────────────────────────────────────────────
 
-ipcMain.handle('get-url', () => ({ url: targetUrl, raw: rawTarget, navState: navState(), sessionName }));
+ipcMain.handle('get-url', () => ({
+  url: targetUrl,
+  raw: rawTarget,
+  navState: navState(),
+  sessionName,
+  accumulate: accumulateMode,
+  entries: accumulateMode ? accumulateEntries : [],
+}));
 
 ipcMain.handle('nav-back', () => {
   if (navIndex <= 0) return;
@@ -505,19 +564,21 @@ if (!gotLock) {
 } else {
   app.on('second-instance', (event, argv) => {
     // argv contains [electronBinary, appDir, ...userArgs]; skip both leading paths
-    const raw = parseFileArg(argv.slice(2));
+    const args = argv.slice(2);
+    const raw = parseFileArg(args);
     if (mainWindow) {
       BrowserWindow.getAllWindows().forEach(w => w.show());
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
-      if (raw) loadUrlInWindow(raw);
+      if (parseAccumulate(args) && !accumulateMode) convertToAccumulate();
+      if (raw) openTarget(raw);
     }
   });
 
   app.on('open-file', (event, filePath) => {
     event.preventDefault();
     if (mainWindow) {
-      loadUrlInWindow(filePath);
+      openTarget(filePath);
     } else {
       // Store for after ready
       app.once('ready', () => createWindow(filePath));

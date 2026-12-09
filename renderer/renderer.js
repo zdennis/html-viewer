@@ -168,16 +168,17 @@ async function loadUrl(resolvedUrl, raw) {
 }
 
 async function loadInitialUrl() {
-  const { url, raw, navState, sessionName } = await window.electronAPI.getUrl();
+  const { url, raw, navState, sessionName, accumulate, entries } = await window.electronAPI.getUrl();
   if (navState) applyNavState(navState);
   if (sessionName) sessionBadge.textContent = sessionName;
-  if (url) {
+  if (accumulate) {
+    enterAccumulateMode();
+    renderAccEntries(entries);
+  } else if (url) {
     updateTitle(url, raw);
     await loadUrl(url, raw);
   }
 }
-
-loadInitialUrl();
 
 // ── Accumulate mode ─────────────────────────────────────────────────────────
 
@@ -216,6 +217,12 @@ function createAccEntry(id, resolvedUrl, raw) {
     el = document.createElement('webview');
     el.setAttribute('allowpopups', '');
     el.setAttribute('src', resolvedUrl);
+    el.style.height = `${IFRAME_DEFAULT_HEIGHT}px`; // replaced by measurement
+    attachContextMenu(el);
+    el.addEventListener('did-fail-load', (e) => {
+      if (e.errorCode === -3) return; // aborted/cancelled, not an error
+      markAccEntryFailed(id, raw);
+    });
   } else if (kind === 'file') {
     // No allow-same-origin: a file: entry must not reach the parent document
     // or its storage. No allow-popups: no window.open.
@@ -275,12 +282,47 @@ function enterAccumulateMode() {
   toggleStackEmpty();
 }
 
-webview.addEventListener('context-menu', async (e) => {
-  const params = e.params;
-  let selectionHtml = '';
-  if (params.selectionText && params.selectionText.trim()) {
-    try {
-      selectionHtml = await webview.executeJavaScript(
+function renderAccEntries(list) {
+  for (const entry of list || []) {
+    if (entry.id <= accMaxId) continue; // already rendered via a push
+    addAccumulateEntry(entry.id, entry.url, entry.raw, { scrollToTop: false });
+  }
+  const newest = list && list.length ? list[list.length - 1] : null;
+  if (newest) updateTitle(newest.url, newest.raw);
+}
+
+// A push could land between the get-url snapshot and this registration only if
+// it arrived before these listeners existed; the id dedupe in renderAccEntries
+// and onAccumulateUrl covers the reverse overlap.
+window.electronAPI.onAccumulateMode(({ entries } = {}) => {
+  enterAccumulateMode();
+  renderAccEntries(entries);
+});
+
+window.electronAPI.onAccumulateUrl((entry) => {
+  if (!entry || typeof entry.id !== 'number') return;
+  if (entry.id <= accMaxId) return; // already rendered via bootstrap
+  enterAccumulateMode();
+  hideNotFound();
+  updateTitle(entry.url, entry.raw);
+  addAccumulateEntry(entry.id, entry.url, entry.raw);
+  // If we're in shrunken state, expand back
+  if (expandOverlay.classList.contains('visible')) {
+    expandOverlay.classList.remove('visible');
+    webview.style.display = 'none';
+    shrinkBtn.style.display = '';
+  }
+});
+
+loadInitialUrl();
+
+function attachContextMenu(el) {
+  el.addEventListener('context-menu', async (e) => {
+    const params = e.params;
+    let selectionHtml = '';
+    if (params.selectionText && params.selectionText.trim()) {
+      try {
+        selectionHtml = await el.executeJavaScript(
         '(function() {' +
         '  var s = window.getSelection();' +
         '  if (!s.rangeCount) return "";' +
@@ -312,7 +354,10 @@ webview.addEventListener('context-menu', async (e) => {
     selectionHtml,
     linkURL: params.linkURL || '',
   });
-});
+  });
+}
+
+attachContextMenu(webview);
 
 
 webview.addEventListener('did-finish-load', () => {
@@ -338,7 +383,7 @@ window.electronAPI.onLoadUrl(async ({ url: newUrl, raw }) => {
   // If we're in shrunken state, expand back
   if (expandOverlay.classList.contains('visible')) {
     expandOverlay.classList.remove('visible');
-    webview.style.display = '';
+    webview.style.display = inAccumulateMode ? 'none' : '';
     shrinkBtn.style.display = '';
   }
 });
@@ -356,7 +401,8 @@ shrinkBtn.addEventListener('click', async () => {
 
   await window.electronAPI.shrinkWindow(bounds);
 
-  webview.style.display = 'none';
+  if (inAccumulateMode) stack.classList.remove('active');
+  else webview.style.display = 'none';
   shrinkBtn.style.display = 'none';
   expandOverlay.classList.add('visible');
 });
@@ -419,7 +465,8 @@ expandOverlay.addEventListener('click', async () => {
   await window.electronAPI.expandWindow(savedBounds);
 
   expandOverlay.classList.remove('visible');
-  webview.style.display = '';
+  if (inAccumulateMode) stack.classList.add('active');
+  else webview.style.display = '';
   shrinkBtn.style.display = '';
   savedBounds = null;
 });

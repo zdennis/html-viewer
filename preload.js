@@ -59,6 +59,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('load-url', (event, urlValue) => callback(urlValue));
   },
 
+  onAccumulateUrl(callback) {
+    ipcRenderer.on('accumulate-url', (event, entry) => callback(entry));
+  },
+
+  onAccumulateMode(callback) {
+    ipcRenderer.on('accumulate-mode', (event, state) => callback(state || {}));
+  },
+
   onZoom(callback) {
     ipcRenderer.on('zoom', (event, direction) => callback(direction));
   },
