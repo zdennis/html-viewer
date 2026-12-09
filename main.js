@@ -46,40 +46,14 @@ function sendNavState() {
 
 // ── CLI arg helpers ────────────────────────────────────────────────────────
 
-function parseExitAfterDelay(argv) {
-  // Accept both '--exit-after-delay=N' (bin normalization) and the space form
-  const pair = argv.find(a => a.startsWith('--exit-after-delay='));
-  if (pair) {
-    const val = parseInt(pair.slice('--exit-after-delay='.length), 10);
-    if (!isNaN(val)) return val;
-  }
-  const idx = argv.indexOf('--exit-after-delay');
-  if (idx === -1) return null;
-  const val = parseInt(argv[idx + 1], 10);
-  return isNaN(val) ? null : val;
-}
-
-function parseAccumulate(argv) {
-  return argv.includes('--accumulate');
-}
-
-function parseSessionName(argv) {
-  const flag = argv.find(a => a.startsWith('--viewer-session='));
-  return flag ? flag.slice('--viewer-session='.length) : 'default';
-}
-
-function parseFileArg(argv) {
-  // Skip the values that follow --session/-s and --exit-after-delay so they
-  // aren't mistaken for a file path
-  const skip = new Set();
-  for (let i = 0; i < argv.length; i++) {
-    const isFlagWithValue = argv[i] === '--session' || argv[i] === '-s' || argv[i] === '--exit-after-delay';
-    if (isFlagWithValue && argv[i + 1]) {
-      skip.add(argv[i + 1]);
-    }
-  }
-  return argv.find(a => !a.startsWith('-') && a !== __dirname && !skip.has(a)) || null;
-}
+// Pure string helpers live in arg-parsing.js so they can be tested under
+// plain Node (test/arg-parsing.js); this file only wires them up.
+const {
+  parseExitAfterDelay,
+  parseAccumulate,
+  parseSessionName,
+  parseFileArg,
+} = require('./arg-parsing');
 
 const sessionName = parseSessionName(process.argv);
 
@@ -204,6 +178,15 @@ function buildMenu() {
           accelerator: 'CmdOrCtrl+R',
           click(_, win) {
             if (win) win.webContents.send('reload-webview');
+          },
+        },
+        {
+          label: 'Toggle Grid Layout',
+          accelerator: 'CmdOrCtrl+G',
+          // Renderer ignores this outside accumulate mode; a menu accelerator
+          // (not a host-window keydown) so it works while an entry has focus.
+          click(_, win) {
+            if (win) win.webContents.send('toggle-grid');
           },
         },
         { type: 'separator' },
@@ -498,15 +481,20 @@ ipcMain.handle('copy-to-clipboard', (event, { text }) => {
   clipboard.writeText(text);
 });
 
-function openInDefaultBrowser() {
-  if (targetUrl && !targetUrl.startsWith('data:')) {
-    shell.openExternal(targetUrl);
+function openInDefaultBrowser(url) {
+  if (url && !url.startsWith('data:')) {
+    shell.openExternal(url);
   }
 }
 
 ipcMain.handle('show-context-menu', (event, { selectionText, selectionHtml, linkURL, entryId }) => {
   const hasSelection = selectionText && selectionText.trim().length > 0;
   const hasLink = Boolean(linkURL);
+  // Open the entry the menu was raised on, not the session's newest target.
+  const entry = accumulateMode && typeof entryId === 'number'
+    ? accumulateEntries.find(e => e.id === entryId)
+    : null;
+  const openUrl = entry ? entry.url : targetUrl;
   const template = [
     {
       label: 'Reload',
@@ -514,8 +502,8 @@ ipcMain.handle('show-context-menu', (event, { selectionText, selectionHtml, link
     },
     {
       label: 'Open in Default Browser',
-      enabled: Boolean(targetUrl),
-      click() { openInDefaultBrowser(); },
+      enabled: Boolean(openUrl),
+      click() { openInDefaultBrowser(openUrl); },
     },
     { type: 'separator' },
     {

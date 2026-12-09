@@ -75,6 +75,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('accumulate-clear');
   },
 
+  onToggleGrid(callback) {
+    ipcRenderer.on('toggle-grid', () => callback());
+  },
+
   onZoom(callback) {
     ipcRenderer.on('zoom', (event, direction) => callback(direction));
   },

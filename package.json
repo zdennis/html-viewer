@@ -31,7 +31,7 @@
     "start": "electron .",
     "dev": "NODE_ENV=development electron .",
     "build": "electron-builder --mac",
-    "test": "echo \"No tests yet\" && exit 0"
+    "test": "node test/arg-parsing.js"
   },
   "build": {
     "appId": "com.zdennis.html-viewer",

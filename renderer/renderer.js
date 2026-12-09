@@ -211,8 +211,10 @@ async function resolveEntrySrc(kind, resolvedUrl, raw) {
   return resolvedUrl;
 }
 
-function createAccEntry(id, resolvedUrl, raw) {
-  const kind = classifyEntry(raw);
+// src is deliberately not set here: addAccumulateEntry resolves it once
+// (markdown needs the render-markdown round trip) and sets it there, so every
+// entry navigates exactly once.
+function createAccEntry(id, kind, resolvedUrl, raw) {
   let el;
   if (kind === 'url') {
     // A webview is a top-level frame: X-Frame-Options / frame-ancestors cannot
@@ -220,7 +222,6 @@ function createAccEntry(id, resolvedUrl, raw) {
     // did-attach-webview external-link interception wired in main.js.
     el = document.createElement('webview');
     el.setAttribute('allowpopups', '');
-    el.setAttribute('src', resolvedUrl);
     el.style.height = `${IFRAME_DEFAULT_HEIGHT}px`; // replaced by measurement
     attachContextMenu(el, id);
     el.addEventListener('did-fail-load', (e) => {
@@ -241,7 +242,6 @@ function createAccEntry(id, resolvedUrl, raw) {
     // or its storage. No allow-popups: no window.open.
     el = document.createElement('iframe');
     el.setAttribute('sandbox', 'allow-scripts allow-forms');
-    el.setAttribute('src', resolvedUrl);
     el.style.height = `${IFRAME_DEFAULT_HEIGHT}px`;
   } else {
     // Markdown: our own sanitized static HTML; bare sandbox = no scripts,
@@ -262,8 +262,11 @@ function toggleStackEmpty() {
 }
 
 // Total stack height feeds the existing auto-height mechanism; main.js keeps
-// its 80% work-area cap and the stack scrolls beyond it.
+// its 80% work-area cap and the stack scrolls beyond it. Grid cells are fixed
+// viewport-height cells that scroll internally, so they don't feed the
+// window-size computation — the window keeps its current size in grid mode.
 function updateStackHeight() {
+  if (stack.classList.contains('grid')) return;
   let total = 0;
   for (const { el } of accEntries.values()) {
     total += el.getBoundingClientRect().height;
@@ -273,7 +276,7 @@ function updateStackHeight() {
 
 function addAccumulateEntry(id, resolvedUrl, raw, { scrollToTop = true } = {}) {
   const kind = classifyEntry(raw);
-  const el = createAccEntry(id, resolvedUrl, raw);
+  const el = createAccEntry(id, kind, resolvedUrl, raw);
   const wrap = document.createElement('div');
   wrap.className = 'acc-entry-wrap';
   wrap.appendChild(el);
@@ -350,9 +353,17 @@ function toggleStackLayout() {
   layoutToggleBtn.title = grid
     ? 'Return to single vertical stack'
     : 'Switch to grid layout';
+  // Leaving grid: the !important cell heights stop applying and the inline
+  // heights return, so recompute the window size for the stack.
+  if (!grid) updateStackHeight();
 }
 
 layoutToggleBtn.addEventListener('click', toggleStackLayout);
+
+// Menu accelerator path: works even when an entry has keyboard focus.
+window.electronAPI.onToggleGrid(() => {
+  if (inAccumulateMode) toggleStackLayout();
+});
 
 function renderAccEntries(list) {
   for (const entry of list || []) {
@@ -518,9 +529,13 @@ function showReloadToast(message) {
 function findAccEntry({ entryId, url } = {}) {
   if (typeof entryId === 'number' && accEntries.has(entryId)) return accEntries.get(entryId);
   if (url) {
+    // The same file can be accumulated more than once; the single-slot
+    // watcher follows the newest occurrence, so match that one.
+    let match = null;
     for (const entry of accEntries.values()) {
-      if (entry.url === url) return entry;
+      if (entry.url === url && (!match || entry.id > match.id)) match = entry;
     }
+    if (match) return match;
   }
   return null;
 }
@@ -575,8 +590,9 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '=' || e.key === '+') { e.preventDefault(); applyZoom('in'); }
   else if (e.key === '-')             { e.preventDefault(); applyZoom('out'); }
   else if (e.key === '0')             { e.preventDefault(); applyZoom('reset'); }
-  if (e.key === 'g' && inAccumulateMode)  { e.preventDefault(); toggleStackLayout(); }
-  else if (e.key === 'r') {
+  // Cmd+G (toggle grid) is a menu accelerator — it must work even when an
+  // entry webview/iframe has focus, where host-window keydown never fires.
+  if (e.key === 'r') {
     e.preventDefault();
     if (inAccumulateMode) {
       const entry = newestAccEntry();

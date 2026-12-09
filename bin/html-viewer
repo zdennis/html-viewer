@@ -57,7 +57,7 @@ Examples:
   html-viewer https://example.com
   html-viewer ~/Desktop/page.html --exit-after-delay 10
   html-viewer --accumulate ~/Desktop/page.html
-  html-viewer ~/Documents/notes.md
+  html-viewer --accumulate ~/Documents/notes.md
   `.trim());
   process.exit(0);
 }
@@ -77,18 +77,8 @@ for (let i = 0; i < args.length; i++) {
 // main.js parses it ('--session smoke-acc file' arrived as
 // '--session --allow-file-access-from-files ... smoke-acc'). '=' pairs are
 // atomic and survive the reordering.
-const normalizedArgs = [];
-for (let i = 0; i < args.length; i++) {
-  if ((args[i] === '--session' || args[i] === '-s') && args[i + 1]) {
-    normalizedArgs.push(`--session=${args[i + 1]}`);
-    i++;
-  } else if (args[i] === '--exit-after-delay' && args[i + 1]) {
-    normalizedArgs.push(`--exit-after-delay=${args[i + 1]}`);
-    i++;
-  } else {
-    normalizedArgs.push(args[i]);
-  }
-}
+const { normalizeFlagPairs } = require('../arg-parsing');
+const normalizedArgs = normalizeFlagPairs(args);
 
 const userDataDir = path.join(os.homedir(), '.html-viewer', 'sessions', sessionName);
 
