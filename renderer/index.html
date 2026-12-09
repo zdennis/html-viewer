@@ -163,7 +163,8 @@
       background: rgba(0, 0, 0, 0.8);
     }
 
-    #clear-stack-btn {
+    #clear-stack-btn,
+    #layout-toggle-btn {
       display: none;
       -webkit-app-region: no-drag;
       border: none;
@@ -177,9 +178,27 @@
       border-radius: 4px;
     }
 
-    #clear-stack-btn:hover {
+    #clear-stack-btn:hover,
+    #layout-toggle-btn:hover {
       background: rgba(0,0,0,0.08);
       color: #111;
+    }
+
+    /* Grid layout: entries become viewport-height cells that scroll
+       internally, arranged newest-first, left to right. */
+    #accumulate-stack.grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      align-items: start;
+      gap: 8px;
+    }
+
+    #accumulate-stack.grid .acc-entry-wrap {
+      margin-bottom: 0;
+    }
+
+    #accumulate-stack.grid .acc-entry {
+      height: calc(100vh - 60px) !important;
     }
 
     #accumulate-empty {
@@ -352,6 +371,7 @@
     <button id="nav-back" class="nav-btn" title="Back" disabled>&#8249;</button>
     <button id="nav-forward" class="nav-btn" title="Forward" disabled>&#8250;</button>
     <span id="titlebar-label">HTML Viewer</span>
+    <button id="layout-toggle-btn" title="Switch to grid layout">Grid</button>
     <button id="clear-stack-btn" title="Remove all accumulated entries">Clear</button>
     <span id="session-badge">default</span>
   </div>

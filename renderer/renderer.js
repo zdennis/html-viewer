@@ -186,6 +186,7 @@ async function loadInitialUrl() {
 
 const stack = document.getElementById('accumulate-stack');
 const clearStackBtn = document.getElementById('clear-stack-btn');
+const layoutToggleBtn = document.getElementById('layout-toggle-btn');
 // Sandboxed cross-origin iframes hide their document from us, so there is no
 // readable scrollHeight; entries get a fixed height and scroll internally
 // unless they can report otherwise. Webview entries (URLs) are measured like
@@ -337,8 +338,21 @@ function enterAccumulateMode() {
   notFound.style.display = 'none';
   stack.classList.add('active');
   clearStackBtn.style.display = '';
+  layoutToggleBtn.style.display = '';
   toggleStackEmpty();
 }
+
+// Per-window renderer state: single vertical column (default) or a grid of
+// viewport-height cells, newest first in both. Entries are not reloaded.
+function toggleStackLayout() {
+  const grid = stack.classList.toggle('grid');
+  layoutToggleBtn.textContent = grid ? 'Stack' : 'Grid';
+  layoutToggleBtn.title = grid
+    ? 'Return to single vertical stack'
+    : 'Switch to grid layout';
+}
+
+layoutToggleBtn.addEventListener('click', toggleStackLayout);
 
 function renderAccEntries(list) {
   for (const entry of list || []) {
@@ -561,6 +575,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '=' || e.key === '+') { e.preventDefault(); applyZoom('in'); }
   else if (e.key === '-')             { e.preventDefault(); applyZoom('out'); }
   else if (e.key === '0')             { e.preventDefault(); applyZoom('reset'); }
+  if (e.key === 'g' && inAccumulateMode)  { e.preventDefault(); toggleStackLayout(); }
   else if (e.key === 'r') {
     e.preventDefault();
     if (inAccumulateMode) {
