@@ -223,6 +223,15 @@ function createAccEntry(id, resolvedUrl, raw) {
       if (e.errorCode === -3) return; // aborted/cancelled, not an error
       markAccEntryFailed(id, raw);
     });
+    el.addEventListener('did-finish-load', () => {
+      // Same measurement the replace-mode webview uses
+      el.executeJavaScript('document.documentElement.scrollHeight').then(h => {
+        if (h > 0 && accEntries.get(id)?.el === el) {
+          el.style.height = `${Math.ceil(h)}px`;
+          updateStackHeight();
+        }
+      }).catch(() => {});
+    });
   } else if (kind === 'file') {
     // No allow-same-origin: a file: entry must not reach the parent document
     // or its storage. No allow-popups: no window.open.
@@ -248,6 +257,16 @@ function toggleStackEmpty() {
   stack.classList.toggle('is-empty', accEntries.size === 0);
 }
 
+// Total stack height feeds the existing auto-height mechanism; main.js keeps
+// its 80% work-area cap and the stack scrolls beyond it.
+function updateStackHeight() {
+  let total = 0;
+  for (const { el } of accEntries.values()) {
+    total += el.getBoundingClientRect().height;
+  }
+  window.electronAPI.resizeToContent(Math.ceil(total + 24));
+}
+
 function addAccumulateEntry(id, resolvedUrl, raw, { scrollToTop = true } = {}) {
   const kind = classifyEntry(raw);
   const el = createAccEntry(id, resolvedUrl, raw);
@@ -258,7 +277,8 @@ function addAccumulateEntry(id, resolvedUrl, raw, { scrollToTop = true } = {}) {
   resolveEntrySrc(kind, resolvedUrl, raw).then(src => {
     if (accEntries.get(id)?.el === el) el.setAttribute('src', src);
   }).catch(() => markAccEntryFailed(id, raw));
-  if (scrollToTop) stack.scrollTop = 0;
+  if (scrollToTop) stack.scrollTop = 0; // newest entry visible without scrolling
+  updateStackHeight();
   return el;
 }
 
@@ -271,6 +291,7 @@ function markAccEntryFailed(id, raw) {
   note.textContent = `Could not load: ${raw}`;
   entry.el.replaceWith(note);
   entry.el = note;
+  updateStackHeight();
 }
 
 function enterAccumulateMode() {
