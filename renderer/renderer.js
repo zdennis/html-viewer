@@ -185,6 +185,7 @@ async function loadInitialUrl() {
 // ── Accumulate mode ─────────────────────────────────────────────────────────
 
 const stack = document.getElementById('accumulate-stack');
+const clearStackBtn = document.getElementById('clear-stack-btn');
 // Sandboxed cross-origin iframes hide their document from us, so there is no
 // readable scrollHeight; entries get a fixed height and scroll internally
 // unless they can report otherwise. Webview entries (URLs) are measured like
@@ -272,9 +273,18 @@ function updateStackHeight() {
 function addAccumulateEntry(id, resolvedUrl, raw, { scrollToTop = true } = {}) {
   const kind = classifyEntry(raw);
   const el = createAccEntry(id, resolvedUrl, raw);
-  accEntries.set(id, { id, el, raw, url: resolvedUrl, kind });
+  const wrap = document.createElement('div');
+  wrap.className = 'acc-entry-wrap';
+  wrap.appendChild(el);
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'acc-close-btn';
+  closeBtn.title = 'Close entry';
+  closeBtn.textContent = '✕';
+  closeBtn.addEventListener('click', () => removeAccEntry(id));
+  wrap.appendChild(closeBtn);
+  accEntries.set(id, { id, el, wrap, raw, url: resolvedUrl, kind });
   accMaxId = Math.max(accMaxId, id);
-  stack.prepend(el);
+  stack.prepend(wrap);
   toggleStackEmpty();
   resolveEntrySrc(kind, resolvedUrl, raw).then(src => {
     if (accEntries.get(id)?.el === el) el.setAttribute('src', src);
@@ -283,6 +293,30 @@ function addAccumulateEntry(id, resolvedUrl, raw, { scrollToTop = true } = {}) {
   updateStackHeight();
   return el;
 }
+
+function removeAccEntry(id) {
+  const entry = accEntries.get(id);
+  if (!entry) return;
+  entry.wrap.remove();
+  accEntries.delete(id);
+  toggleStackEmpty();
+  window.electronAPI.accumulateRemove(id);
+  const newest = newestAccEntry();
+  if (newest) updateTitle(newest.url, newest.raw);
+  else titlebarLabel.textContent = 'HTML Viewer';
+  updateStackHeight();
+}
+
+function clearAccEntries() {
+  for (const entry of accEntries.values()) entry.wrap.remove();
+  accEntries.clear();
+  toggleStackEmpty();
+  window.electronAPI.accumulateClear();
+  titlebarLabel.textContent = 'HTML Viewer';
+  updateStackHeight();
+}
+
+clearStackBtn.addEventListener('click', clearAccEntries);
 
 function markAccEntryFailed(id, raw) {
   const entry = accEntries.get(id);
@@ -302,6 +336,7 @@ function enterAccumulateMode() {
   webview.style.display = 'none';
   notFound.style.display = 'none';
   stack.classList.add('active');
+  clearStackBtn.style.display = '';
   toggleStackEmpty();
 }
 

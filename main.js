@@ -314,6 +314,21 @@ function openTarget(raw) {
   else loadUrlInWindow(raw);
 }
 
+// After an entry is closed or the stack cleared, the context-menu target and
+// the single-slot file watcher follow the newest remaining entry (Q6).
+function retargetAccumulate() {
+  const newest = accumulateEntries[accumulateEntries.length - 1] || null;
+  if (newest) {
+    targetUrl = newest.url;
+    rawTarget = newest.raw;
+    watchFile(newest.raw);
+  } else {
+    targetUrl = null;
+    rawTarget = null;
+    watchFile(null);
+  }
+}
+
 function createWindow(initialTarget) {
   BrowserWindow.getAllWindows().forEach(w => w.show());
 
@@ -426,6 +441,18 @@ ipcMain.handle('nav-jump', (event, { index }) => {
 });
 
 ipcMain.handle('get-recent-files', () => loadRecent());
+
+ipcMain.handle('accumulate-remove', (event, { id }) => {
+  if (!accumulateMode) return;
+  accumulateEntries = accumulateEntries.filter(entry => entry.id !== id);
+  retargetAccumulate();
+});
+
+ipcMain.handle('accumulate-clear', () => {
+  if (!accumulateMode) return;
+  accumulateEntries = [];
+  retargetAccumulate();
+});
 
 ipcMain.handle('render-markdown', async (event, { filePath }) => {
   // Validate filePath is an absolute path to a .md file that exists

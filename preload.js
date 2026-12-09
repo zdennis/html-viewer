@@ -67,6 +67,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('accumulate-mode', (event, state) => callback(state || {}));
   },
 
+  accumulateRemove(id) {
+    return ipcRenderer.invoke('accumulate-remove', { id });
+  },
+
+  accumulateClear() {
+    return ipcRenderer.invoke('accumulate-clear');
+  },
+
   onZoom(callback) {
     ipcRenderer.on('zoom', (event, direction) => callback(direction));
   },

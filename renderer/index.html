@@ -127,7 +127,59 @@
       border: 1px solid #d0d0d0;
       border-radius: 6px;
       background: #fff;
+    }
+
+    .acc-entry-wrap {
+      position: relative;
       margin-bottom: 8px;
+    }
+
+    .acc-close-btn {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      z-index: 10;
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      border: none;
+      background: rgba(0, 0, 0, 0.55);
+      color: #fff;
+      font-size: 12px;
+      line-height: 22px;
+      text-align: center;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+      -webkit-app-region: no-drag;
+    }
+
+    .acc-entry-wrap:hover .acc-close-btn,
+    .acc-close-btn:focus-visible {
+      opacity: 1;
+    }
+
+    .acc-close-btn:hover {
+      background: rgba(0, 0, 0, 0.8);
+    }
+
+    #clear-stack-btn {
+      display: none;
+      -webkit-app-region: no-drag;
+      border: none;
+      background: none;
+      cursor: pointer;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 11px;
+      font-weight: 500;
+      color: #666;
+      padding: 4px 8px;
+      border-radius: 4px;
+    }
+
+    #clear-stack-btn:hover {
+      background: rgba(0,0,0,0.08);
+      color: #111;
     }
 
     #accumulate-empty {
@@ -300,6 +352,7 @@
     <button id="nav-back" class="nav-btn" title="Back" disabled>&#8249;</button>
     <button id="nav-forward" class="nav-btn" title="Forward" disabled>&#8250;</button>
     <span id="titlebar-label">HTML Viewer</span>
+    <button id="clear-stack-btn" title="Remove all accumulated entries">Clear</button>
     <span id="session-badge">default</span>
   </div>
   <div id="copy-tooltip">Copied to clipboard</div>
