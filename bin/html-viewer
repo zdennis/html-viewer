@@ -43,6 +43,9 @@ Arguments:
 
 Options:
   -s, --session <name>       Name this viewer session (default: "default")
+  --accumulate               Start (or convert) the session in accumulate mode:
+                             later invocations stack content in the same window
+                             instead of replacing it
   --exit-after-delay <secs>  Automatically quit after N seconds
   -v, --version              Print version and exit
   -h, --help                 Show this help message
@@ -53,6 +56,8 @@ Examples:
   html-viewer ~/Documents/notes.md
   html-viewer https://example.com
   html-viewer ~/Desktop/page.html --exit-after-delay 10
+  html-viewer --accumulate ~/Desktop/page.html
+  html-viewer ~/Documents/notes.md
   `.trim());
   process.exit(0);
 }

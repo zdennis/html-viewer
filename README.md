@@ -57,13 +57,20 @@ html-viewer https://example.com
 
 # Open a file, then auto-quit after 10 seconds
 html-viewer ~/Documents/report.html --exit-after-delay 10
+
+# Start an accumulate session: later invocations stack up instead of replacing
+html-viewer --accumulate ~/Documents/report.html
+html-viewer ~/Documents/notes.md
+html-viewer https://github.com
 ```
 
 ### Options
 
 | Flag | Description |
 |---|---|
+| `--accumulate` | Start (or convert) the session in accumulate mode: a persistent window whose page stacks everything you send it. Later invocations need no flag — see [Accumulate mode](#accumulate-mode). |
 | `--exit-after-delay <secs>` | Quit automatically after N seconds |
+| `-s`, `--session <name>` | Name the viewer session; separate sessions run side by side with their own windows, recent files, and lock |
 | `-h`, `--help`, `help` | Print usage and exit |
 
 ---
@@ -79,6 +86,34 @@ html-viewer ~/Documents/report.html --exit-after-delay 10
 **Recent files.** The last 10 opened files and URLs appear under **File > Recent Files** in the menu bar. Click any entry to reopen it. Use **Clear Recent Files** to reset the list.
 
 **Single instance.** Launching `html-viewer` with a new file while the viewer is already open loads the new file in the existing window rather than opening a second one.
+
+**Not-found.** A file or URL that fails to load shows a "File not found" panel with the path.
+
+---
+
+## Accumulate mode
+
+Start a session with `--accumulate` and its window becomes a stack: every subsequent `html-viewer` invocation targeting the same session **prepends** its content to the top of the window instead of replacing it. Later invocations need no flag — the mode lives with the running session's process, not the command line.
+
+```bash
+html-viewer --accumulate ~/Documents/report.html   # session starts in accumulate mode
+html-viewer ~/Documents/notes.md                   # prepends
+html-viewer https://github.com                     # prepends
+```
+
+**Entries.** Local HTML files and Markdown render in sandboxed frames (Markdown through the same sanitized rendering as replace mode); http/https URLs run in their own embedded webview, so sites that refuse framing (GitHub, Google) still display. Clicking a link inside a URL entry opens it in your default browser; links inside file and Markdown entries navigate within that entry's frame.
+
+**Window.** The window auto-sizes to the stack up to 80% of screen height and scrolls beyond that; each new entry lands at the top, in view. Use the `Grid` titlebar button (or `Cmd+G`) to switch between a single vertical column and a grid of columns, newest first in both.
+
+**Managing entries.** Hover an entry and click its `✕` to remove it; the titlebar `Clear` button empties the stack. Closing the window ends the session — a later plain `html-viewer <file>` starts a normal replace-mode session.
+
+**Converting.** `--accumulate` aimed at a running replace-mode session converts it: the current page becomes the bottom of the stack and the invocation's content (if any) is added. A flag-only `html-viewer --accumulate` converts and adds nothing.
+
+**Back/forward.** Navigation history doesn't apply in accumulate mode — the stack is not a visit history — so the back/forward buttons do nothing there.
+
+**Hot reload.** If the newest local file changes on disk, only that entry reloads.
+
+**Memory.** Accumulation is unbounded for the session's lifetime: Markdown entries keep their full rendered HTML, and each http/https entry is its own renderer process. Removing an entry or closing the window frees it. `--exit-after-delay` still quits the whole app when it fires.
 
 ---
 
@@ -101,5 +136,7 @@ npm run build
 ## Keyboard shortcuts
 
 Standard macOS shortcuts work inside the webview: `Cmd+R` reloads, `Cmd+Ctrl+F` toggles fullscreen.
+
+In accumulate mode, `Cmd+R` reloads the newest entry and `Cmd+G` toggles the grid layout.
 
 `Cmd+Opt+'` toggles all html-viewer windows visible/hidden globally — works even when the app is not focused.
