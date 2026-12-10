@@ -13,3 +13,4 @@ tmp/
 
 # Electron userData (written at runtime, not source)
 # ~/Library/Application Support/html-viewer/recent.json
+.worktrees
