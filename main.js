@@ -16,9 +16,10 @@ let targetUrl = null;
 let rawTarget = null;
 // Accumulate mode lives with the running session's process: the invocation that
 // starts the session sets it, and later invocations delivered through the
-// single-instance lock accumulate instead of replacing. Not persisted, so once
-// the window closes a fresh invocation starts a normal replace session.
-let accumulateMode = false;
+// single-instance lock accumulate instead of replacing. Accumulate is the
+// default; --replace opts a session (or one invocation) out. Not persisted, so
+// once the window closes a fresh invocation starts a fresh session.
+let accumulateMode = true;
 // Entries accumulate oldest→newest; each carries a monotonic id so a renderer
 // that boots mid-session (get-url) can dedupe against pushes it already got.
 let accumulateEntries = [];
@@ -51,6 +52,7 @@ function sendNavState() {
 const {
   parseExitAfterDelay,
   parseAccumulate,
+  parseReplace,
   parseSessionName,
   parseFileArg,
 } = require('./arg-parsing');
@@ -289,6 +291,19 @@ function convertToAccumulate() {
   }
   if (mainWindow) {
     mainWindow.webContents.send('accumulate-mode', { entries: accumulateEntries });
+  }
+}
+
+// Convert a running accumulate session to replace mode: the newest entry's
+// page becomes the single replaceable page. With nothing in the stack the
+// window is just blank until content arrives. An explicit --replace must not
+// be silently dropped.
+function convertToReplace() {
+  if (!accumulateMode) return;
+  accumulateMode = false;
+  accumulateEntries = [];
+  if (mainWindow) {
+    mainWindow.webContents.send('replace-mode');
   }
 }
 
@@ -585,7 +600,13 @@ if (!gotLock) {
       BrowserWindow.getAllWindows().forEach(w => w.show());
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
-      if (parseAccumulate(args) && !accumulateMode) convertToAccumulate();
+      if (parseReplace(args) && accumulateMode) {
+        convertToReplace();
+        // Flag-only convert: the newest entry's page becomes the single page.
+        if (!raw && rawTarget) loadUrlInWindow(rawTarget);
+      } else if (parseAccumulate(args) && !accumulateMode) {
+        convertToAccumulate();
+      }
       if (raw) openTarget(raw);
     }
   });
@@ -615,7 +636,7 @@ if (!gotLock) {
     const userArgs = process.argv.slice(2);
     const rawArg = parseFileArg(userArgs);
     const exitDelay = parseExitAfterDelay(userArgs);
-    accumulateMode = parseAccumulate(userArgs);
+    accumulateMode = !parseReplace(userArgs);
     buildMenu();
     createWindow(rawArg || null);
 

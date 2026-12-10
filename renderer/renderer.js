@@ -345,6 +345,23 @@ function enterAccumulateMode() {
   toggleStackEmpty();
 }
 
+// Tear the stack UI down and return to the single replaceable page. Entries'
+// ids are monotonic from main, so accMaxId is deliberately kept: a later
+// convert back to accumulate can't resurrect stale ids.
+function exitAccumulateMode() {
+  if (!inAccumulateMode) return;
+  inAccumulateMode = false;
+  for (const entry of accEntries.values()) entry.wrap.remove();
+  accEntries.clear();
+  toggleStackEmpty();
+  stack.classList.remove('active', 'grid');
+  layoutToggleBtn.textContent = 'Grid';
+  layoutToggleBtn.title = 'Switch to grid layout';
+  clearStackBtn.style.display = 'none';
+  layoutToggleBtn.style.display = 'none';
+  webview.style.display = '';
+}
+
 // Per-window renderer state: single vertical column (default) or a grid of
 // viewport-height cells, newest first in both. Entries are not reloaded.
 function toggleStackLayout() {
@@ -380,6 +397,12 @@ function renderAccEntries(list) {
 window.electronAPI.onAccumulateMode(({ entries } = {}) => {
   enterAccumulateMode();
   renderAccEntries(entries);
+});
+
+// --replace aimed at a running accumulate session: tear the stack down. The
+// incoming page (if any) arrives next as a normal load-url.
+window.electronAPI.onReplaceMode(() => {
+  exitAccumulateMode();
 });
 
 window.electronAPI.onAccumulateUrl((entry) => {
@@ -461,6 +484,7 @@ webview.addEventListener('did-fail-load', (e) => {
 // ── Listen for new URLs from main process (recent files, second-instance) ──
 
 window.electronAPI.onLoadUrl(async ({ url: newUrl, raw }) => {
+  if (inAccumulateMode) exitAccumulateMode(); // --replace converted a running accumulate session
   hideNotFound();
   updateTitle(newUrl, raw);
   await loadUrl(newUrl, raw);

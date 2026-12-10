@@ -21,6 +21,10 @@ function parseAccumulate(argv) {
   return argv.includes('--accumulate');
 }
 
+function parseReplace(argv) {
+  return argv.includes('--replace');
+}
+
 function parseSessionName(argv) {
   const flag = argv.find(a => a.startsWith('--viewer-session='));
   return flag ? flag.slice('--viewer-session='.length) : 'default';
@@ -64,6 +68,7 @@ function normalizeFlagPairs(args) {
 module.exports = {
   parseExitAfterDelay,
   parseAccumulate,
+  parseReplace,
   parseSessionName,
   parseFileArg,
   normalizeFlagPairs,

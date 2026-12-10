@@ -9,6 +9,7 @@ const assert = require('node:assert');
 const {
   parseExitAfterDelay,
   parseAccumulate,
+  parseReplace,
   parseSessionName,
   parseFileArg,
   normalizeFlagPairs,
@@ -33,6 +34,12 @@ assert.strictEqual(parseExitAfterDelay([]), null, 'empty argv');
 assert.strictEqual(parseAccumulate(['--accumulate', 'file.html']), true, 'flag present');
 assert.strictEqual(parseAccumulate(['file.html']), false, 'flag absent');
 assert.strictEqual(parseAccumulate([]), false, 'empty argv');
+
+// ── parseReplace ────────────────────────────────────────────────────────────
+
+assert.strictEqual(parseReplace(['--replace', 'file.html']), true, 'flag present');
+assert.strictEqual(parseReplace(['--accumulate', 'file.html']), false, 'accumulate is not replace');
+assert.strictEqual(parseReplace([]), false, 'empty argv');
 
 // ── parseSessionName ────────────────────────────────────────────────────────
 
