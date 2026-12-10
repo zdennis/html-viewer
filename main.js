@@ -584,7 +584,7 @@ ipcMain.handle('window-expand', (event, { x, y, width, height }) => {
 
 app.setAboutPanelOptions({
   applicationName: 'HTML Viewer',
-  applicationVersion: '0.13.0',
+  applicationVersion: '1.0.0',
 });
 
 // Single instance lock
