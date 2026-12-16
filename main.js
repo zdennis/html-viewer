@@ -21,7 +21,9 @@ let rawTarget = null;
 // once the window closes a fresh invocation starts a fresh session.
 let accumulateMode = true;
 // Entries accumulate oldest→newest; each carries a monotonic id so a renderer
-// that boots mid-session (get-url) can dedupe against pushes it already got.
+// that boots mid-session (get-url) can dedupe against pushes it already got,
+// plus the entry's collapse state (persisted here, owned by the renderer's
+// toggles — a window reload boots the stack back with it).
 let accumulateEntries = [];
 let accumulateSeq = 0;
 
@@ -228,20 +230,54 @@ function buildMenu() {
 
 // ── File watcher ───────────────────────────────────────────────────────────
 
-let fileWatcher = null;
+// One watcher per unique local path: in accumulate mode every local-file entry
+// is watched, and a change reloads every entry viewing that file (the same
+// file can be accumulated more than once). Replace mode watches the single
+// current target.
+const fileWatchers = new Map(); // abs path -> fs.FSWatcher
 
-function watchFile(raw) {
-  if (fileWatcher) {
-    fileWatcher.close();
-    fileWatcher = null;
-  }
-  if (!raw || /^[a-zA-Z][a-zA-Z0-9+\-.]*:\/\//.test(raw)) return;
-  const abs = path.resolve(raw);
+function isLocalPath(raw) {
+  return raw && !/^[a-zA-Z][a-zA-Z0-9+\-.]*:\/\//.test(raw);
+}
+
+function watchFile(abs) {
+  if (fileWatchers.has(abs)) return;
   try {
-    fileWatcher = fs.watch(abs, () => {
-      if (mainWindow) mainWindow.webContents.send('reload-webview', { filePath: abs, url: targetUrl });
-    });
+    fileWatchers.set(abs, fs.watch(abs, () => notifyFileChanged(abs)));
   } catch (_) {}
+}
+
+function notifyFileChanged(abs) {
+  if (!mainWindow) return;
+  if (accumulateMode) {
+    const resolved = url.pathToFileURL(abs).href;
+    const entryIds = accumulateEntries
+      .filter(entry => entry.url === resolved)
+      .map(entry => entry.id);
+    mainWindow.webContents.send('reload-webview', { filePath: abs, url: resolved, entryIds });
+  } else {
+    mainWindow.webContents.send('reload-webview', { filePath: abs, url: targetUrl });
+  }
+}
+
+// Reconcile the watcher set with whatever currently wants one: the entries in
+// accumulate mode, the current target in replace mode.
+function syncFileWatchers() {
+  const wanted = new Set();
+  if (accumulateMode) {
+    for (const entry of accumulateEntries) {
+      if (isLocalPath(entry.raw)) wanted.add(path.resolve(entry.raw));
+    }
+  } else if (isLocalPath(rawTarget)) {
+    wanted.add(path.resolve(rawTarget));
+  }
+  for (const [abs, watcher] of fileWatchers) {
+    if (!wanted.has(abs)) {
+      watcher.close();
+      fileWatchers.delete(abs);
+    }
+  }
+  for (const abs of wanted) watchFile(abs);
 }
 
 // ── Window management ──────────────────────────────────────────────────────
@@ -251,7 +287,7 @@ function loadUrlInWindow(raw, isNavigation = false) {
   if (!resolved) return;
   targetUrl = resolved;
   rawTarget = raw;
-  watchFile(raw);
+  syncFileWatchers();
   if (!isNavigation) {
     pushNav(resolved, raw);
     addRecent(raw);
@@ -271,10 +307,17 @@ function accumulateInWindow(raw) {
   if (!resolved) return;
   targetUrl = resolved;
   rawTarget = raw;
-  watchFile(raw);
+  syncFileWatchers();
   addRecent(raw);
   buildMenu();
-  const entry = { id: ++accumulateSeq, url: resolved, raw };
+  // New entries arrive collapsed once the stack is non-empty, so a multi-entry
+  // session reads as a collapsed-preview list; the first entry expands.
+  const entry = {
+    id: ++accumulateSeq,
+    url: resolved,
+    raw,
+    collapsed: accumulateEntries.length > 0,
+  };
   accumulateEntries.push(entry);
   if (mainWindow) mainWindow.webContents.send('accumulate-url', entry);
 }
@@ -287,8 +330,14 @@ function convertToAccumulate() {
   if (accumulateMode) return;
   accumulateMode = true;
   if (targetUrl) {
-    accumulateEntries.push({ id: ++accumulateSeq, url: targetUrl, raw: rawTarget });
+    accumulateEntries.push({
+      id: ++accumulateSeq,
+      url: targetUrl,
+      raw: rawTarget,
+      collapsed: accumulateEntries.length > 0,
+    });
   }
+  syncFileWatchers();
   if (mainWindow) {
     mainWindow.webContents.send('accumulate-mode', { entries: accumulateEntries });
   }
@@ -302,6 +351,7 @@ function convertToReplace() {
   if (!accumulateMode) return;
   accumulateMode = false;
   accumulateEntries = [];
+  syncFileWatchers();
   if (mainWindow) {
     mainWindow.webContents.send('replace-mode');
   }
@@ -312,19 +362,19 @@ function openTarget(raw) {
   else loadUrlInWindow(raw);
 }
 
-// After an entry is closed or the stack cleared, the context-menu target and
-// the single-slot file watcher follow the newest remaining entry (Q6).
+// After an entry is closed or the stack cleared, the context-menu target
+// follows the newest remaining entry (Q6); the per-entry watchers are
+// reconciled by syncFileWatchers as part of that.
 function retargetAccumulate() {
   const newest = accumulateEntries[accumulateEntries.length - 1] || null;
   if (newest) {
     targetUrl = newest.url;
     rawTarget = newest.raw;
-    watchFile(newest.raw);
   } else {
     targetUrl = null;
     rawTarget = null;
-    watchFile(null);
   }
+  syncFileWatchers();
 }
 
 function createWindow(initialTarget) {
@@ -336,11 +386,16 @@ function createWindow(initialTarget) {
   if (initialTarget) {
     targetUrl = resolveTarget(initialTarget);
     rawTarget = initialTarget;
-    watchFile(initialTarget);
+    syncFileWatchers();
     addRecent(initialTarget);
     buildMenu();
     if (accumulateMode) {
-      accumulateEntries.push({ id: ++accumulateSeq, url: targetUrl, raw: initialTarget });
+      accumulateEntries.push({
+        id: ++accumulateSeq,
+        url: targetUrl,
+        raw: initialTarget,
+        collapsed: accumulateEntries.length > 0,
+      });
     } else {
       pushNav(targetUrl, initialTarget);
     }
@@ -450,6 +505,42 @@ ipcMain.handle('accumulate-clear', () => {
   if (!accumulateMode) return;
   accumulateEntries = [];
   retargetAccumulate();
+});
+
+// Undo for a remove/clear: the renderer kept the removed entries in memory
+// and replays them here. ids are monotonic, so sorting by id restores the
+// original oldest→newest order; the seq moves past the highest restored id.
+ipcMain.handle('accumulate-restore', (event, { entries }) => {
+  if (!accumulateMode || !Array.isArray(entries)) return;
+  const known = new Set(accumulateEntries.map(entry => entry.id));
+  let maxId = accumulateSeq;
+  for (const entry of entries) {
+    if (typeof entry.id !== 'number' || !entry.url || known.has(entry.id)) continue;
+    accumulateEntries.push({
+      id: entry.id,
+      url: entry.url,
+      raw: entry.raw,
+      collapsed: Boolean(entry.collapsed),
+    });
+    known.add(entry.id);
+    maxId = Math.max(maxId, entry.id);
+  }
+  accumulateEntries.sort((a, b) => a.id - b.id);
+  accumulateSeq = maxId;
+  retargetAccumulate();
+});
+
+// Collapse state is persisted here and rendered from main's copy on a window
+// reload; the renderer reports every user-driven change.
+ipcMain.handle('accumulate-collapse', (event, { id, collapsed }) => {
+  if (!accumulateMode || typeof id !== 'number') return;
+  const entry = accumulateEntries.find(entry => entry.id === id);
+  if (entry) entry.collapsed = Boolean(collapsed);
+});
+
+ipcMain.handle('accumulate-collapse-all', () => {
+  if (!accumulateMode) return;
+  for (const entry of accumulateEntries) entry.collapsed = true;
 });
 
 ipcMain.handle('render-markdown', async (event, { filePath }) => {
@@ -565,13 +656,18 @@ ipcMain.handle('window-shrink', (event, { x, y, width, height }) => {
   mainWindow.setBounds({ x: Math.round(nx), y: Math.round(ny), width: SIZE, height: SIZE });
 });
 
-ipcMain.handle('resize-to-content', (event, { contentHeight }) => {
+ipcMain.handle('resize-to-content', (event, { contentHeight, growOnly }) => {
   if (!mainWindow) return;
   const bounds = mainWindow.getBounds();
   const display = screen.getDisplayNearestPoint({ x: bounds.x, y: bounds.y });
   const maxHeight = Math.round(display.workArea.height * 0.8);
   const MIN_HEIGHT = 100;
-  const newHeight = Math.max(MIN_HEIGHT, Math.min(contentHeight, maxHeight));
+  let newHeight = Math.max(MIN_HEIGHT, Math.min(contentHeight, maxHeight));
+  // Arrivals must not yank or shrink the window: grow-only clamps the result
+  // to at least the current height (still capped at the 80% work-area limit).
+  // Shrinking stays available for user-driven changes (entry removed or
+  // collapsed), which pass growOnly=false.
+  if (growOnly) newHeight = Math.max(bounds.height, newHeight);
   mainWindow.setBounds({ ...bounds, height: newHeight });
 });
 
@@ -657,10 +753,8 @@ if (!gotLock) {
 
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
-    if (fileWatcher) {
-      fileWatcher.close();
-      fileWatcher = null;
-    }
+    for (const watcher of fileWatchers.values()) watcher.close();
+    fileWatchers.clear();
   });
 
   app.on('window-all-closed', () => {

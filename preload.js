@@ -19,8 +19,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('get-recent-files');
   },
 
-  resizeToContent(contentHeight) {
-    return ipcRenderer.invoke('resize-to-content', { contentHeight });
+  resizeToContent(contentHeight, { growOnly = false } = {}) {
+    return ipcRenderer.invoke('resize-to-content', { contentHeight, growOnly });
   },
 
   renderMarkdown(filePath) {
@@ -77,6 +77,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   accumulateClear() {
     return ipcRenderer.invoke('accumulate-clear');
+  },
+
+  accumulateRestore(entries) {
+    return ipcRenderer.invoke('accumulate-restore', { entries });
+  },
+
+  accumulateCollapse(id, collapsed) {
+    return ipcRenderer.invoke('accumulate-collapse', { id, collapsed });
+  },
+
+  accumulateCollapseAll() {
+    return ipcRenderer.invoke('accumulate-collapse-all');
   },
 
   onToggleGrid(callback) {

@@ -112,6 +112,9 @@
       right: 0;
       bottom: 0;
       overflow-y: auto;
+      /* Reserve the scrollbar slot even while content fits, so a load burst's
+         appear/shift/disappear scrollbar cycle cannot shift the stack. */
+      scrollbar-gutter: stable;
       display: none;
       padding: 8px 8px 16px 8px;
       background: #fafafa;
@@ -124,46 +127,174 @@
     .acc-entry {
       display: block;
       width: 100%;
-      border: 1px solid #d0d0d0;
-      border-radius: 6px;
       background: #fff;
+      border: none;
+    }
+
+    /* Structural height bounds on top of the JS-set heights. Entry heights
+       come from measurements, including guest-reported scrollHeight arriving
+       over console-message from untrusted guest content; main.js's resize cap
+       (80% of the work area, MIN_HEIGHT=100) is the primary clamp, and these
+       rules are the CSS safety net so a hostile or buggy report can never
+       blow the layout. Stack mode only: an over-tall frame is capped and its
+       guest content scrolls internally instead. 80vh is the closest CSS
+       equivalent of main.js's 0.8 * workArea.height cap — vh is the window
+       height and the window is itself capped at 80% of the work area, so
+       80vh never allows more than the JS cap. Grid mode is excluded: its
+       viewport-height cell rule (!important height) already bounds cells,
+       and max-height would override that !important height. */
+    #accumulate-stack:not(.grid) .acc-entry {
+      max-height: 80vh;
+      overflow-y: auto;
     }
 
     .acc-entry-wrap {
       position: relative;
       margin-bottom: 8px;
+      border: 1px solid #d0d0d0;
+      border-radius: 6px;
+      background: #fff;
+      overflow: hidden;
+      /* Floor roughly the collapsed-state height (header + two preview
+         lines), so a 0/failed measurement or a failed entry can never fully
+         collapse an entry — the header stays visible. JS remains the primary
+         clamp (main.js MIN_HEIGHT on the window, ENTRY_INITIAL_HEIGHT in
+         renderer.js); this is the structural safety net. */
+      min-height: 72px;
     }
 
-    .acc-close-btn {
-      position: absolute;
-      top: 6px;
-      right: 6px;
-      z-index: 10;
-      width: 22px;
-      height: 22px;
-      border-radius: 5px;
-      border: none;
-      background: rgba(0, 0, 0, 0.55);
-      color: #fff;
-      font-size: 12px;
-      line-height: 22px;
-      text-align: center;
-      cursor: pointer;
-      opacity: 0;
-      transition: opacity 0.15s;
+    .acc-entry-header {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 6px;
+      background: #f6f6f6;
+      border-bottom: 1px solid #e4e4e4;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 11px;
+      color: #555;
+      /* Chevron-only toggle: the header itself is not a button; the title
+         copies the path and the chevron/✕ are the buttons. */
+      cursor: default;
+      user-select: none;
       -webkit-app-region: no-drag;
     }
 
-    .acc-entry-wrap:hover .acc-close-btn,
-    .acc-close-btn:focus-visible {
-      opacity: 1;
+    .acc-toggle-btn {
+      background: none;
+      border: none;
+      cursor: pointer;
+      width: 32px;
+      padding: 6px 8px;
+      font-size: 10px;
+      line-height: 1;
+      color: #666;
+      flex: none;
+      /* Same enlarged-hit-target trick as .acc-close-btn (it is the sole
+         collapse affordance): width/padding grow the clickable box to
+         32x22, the negative margins keep the 16px-wide header slot and
+         visual glyph unchanged. The negative right margin pulls the title
+         8px left, over the button's extended padding — position/z-index
+         keeps the button on top of that sliver, so a click there toggles
+         instead of dispatching to the title's copy handler (the title
+         paints later and would otherwise win the overlap). */
+      margin: -6px -8px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .acc-toggle-btn:hover {
+      color: #111;
+    }
+
+    .acc-entry-title {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 500;
+      color: #444;
+      /* Title copies the path/URL (same tooltip feedback as the titlebar). */
+      cursor: pointer;
+    }
+
+    .acc-entry-time {
+      flex: none;
+      margin-left: 4px;
+      font-size: 10px;
+      color: #999;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .acc-entry-wrap.kb-focus {
+      /* Keyboard-navigation focus ring (j/k); matches the undo-toast accent. */
+      border-color: #82bffa;
+      box-shadow: 0 0 0 1px #82bffa;
+    }
+
+    .acc-close-btn {
+      flex: none;
+      border-radius: 4px;
+      border: none;
+      background: none;
+      color: #888;
+      font-size: 11px;
+      line-height: 8px;
+      text-align: center;
+      cursor: pointer;
+      /* Enlarged hit target around the same visual glyph: padding grows the
+         clickable box, the negative margins keep the header layout unchanged. */
+      padding: 5px 7px;
+      margin: -5px -7px;
+      -webkit-app-region: no-drag;
     }
 
     .acc-close-btn:hover {
-      background: rgba(0, 0, 0, 0.8);
+      background: rgba(0, 0, 0, 0.08);
+      color: #111;
+    }
+
+    .acc-entry-preview {
+      padding: 6px 10px 8px;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #444;
+      overflow: hidden;
+      /* Selectable, so the collapsed preview can be copied by hand (the title
+         click copies the path; the preview copies content). Expansion is the
+         chevron's job only — no click-to-expand that would fight selection. */
+      user-select: text;
+      cursor: text;
+    }
+
+    /* Collapsed: frame hidden, two-line preview visible instead. */
+    .acc-entry-wrap.collapsed .acc-entry {
+      display: none;
+    }
+
+    .acc-entry-wrap.collapsed .acc-entry-preview {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+
+    .acc-entry-wrap:not(.collapsed) .acc-entry-preview {
+      display: none;
+    }
+
+    /* Rehydration (expand, undo-restore of an expanded entry): the fresh or
+       re-attached guest loads hidden (inline styles — see hideAccGuestEl in
+       renderer.js) and the two-line preview stays visible in its place until
+       the first content evidence swaps them. */
+    .acc-entry-wrap.acc-rehydrating:not(.collapsed) .acc-entry-preview {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
     }
 
     #clear-stack-btn,
+    #collapse-all-btn,
     #layout-toggle-btn {
       display: none;
       -webkit-app-region: no-drag;
@@ -179,6 +310,7 @@
     }
 
     #clear-stack-btn:hover,
+    #collapse-all-btn:hover,
     #layout-toggle-btn:hover {
       background: rgba(0,0,0,0.08);
       color: #111;
@@ -198,7 +330,7 @@
     }
 
     #accumulate-stack.grid .acc-entry {
-      height: calc(100vh - 60px) !important;
+      height: calc(100vh - 92px) !important; /* header bar + padding */
     }
 
     #accumulate-empty {
@@ -339,11 +471,25 @@
       font-weight: 600;
     }
 
-    #reload-toast {
+    /* Bottom-right toast stack: reload and undo notifications column so a
+       watcher reload landing while an undo toast is up stays legible instead
+       of overlapping. The container carries the fixed placement and z-index;
+       toasts are static inside it. pointer-events stays off so the toasts
+       never block the page, except on the interactive undo toast when
+       visible. */
+    #toast-stack {
       position: fixed;
       bottom: 16px;
       right: 16px;
       z-index: 99999;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: flex-end;
+      pointer-events: none;
+    }
+
+    #reload-toast {
       background: rgba(30, 30, 30, 0.88);
       color: #fff;
       font-family: -apple-system, BlinkMacSystemFont, sans-serif;
@@ -363,6 +509,78 @@
       opacity: 1;
       transform: translateY(0);
     }
+
+    #undo-toast {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(30, 30, 30, 0.88);
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 13px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.2s, transform 0.2s;
+      white-space: nowrap;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+
+    #undo-toast.visible {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    #undo-toast-btn {
+      border: none;
+      background: none;
+      padding: 0;
+      font: inherit;
+      font-weight: 600;
+      color: #82bffa;
+      cursor: pointer;
+    }
+
+    #undo-toast-btn:hover {
+      text-decoration: underline;
+    }
+
+    /* Arrival pill: shown when a new entry arrives while the stack is
+       scrolled away from the top; click jumps to the newest entry. Same
+       toast look as #reload-toast/#undo-toast, parked bottom-left so it
+       never collides with them. */
+    #arrival-pill {
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      z-index: 99999;
+      display: flex;
+      align-items: center;
+      background: rgba(30, 30, 30, 0.88);
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 12px;
+      padding: 6px 12px;
+      border: none;
+      border-radius: 999px;
+      cursor: pointer;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.2s, transform 0.2s;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+
+    #arrival-pill.visible {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
   </style>
 </head>
 <body>
@@ -372,6 +590,7 @@
     <button id="nav-forward" class="nav-btn" title="Forward" disabled>&#8250;</button>
     <span id="titlebar-label">HTML Viewer</span>
     <button id="layout-toggle-btn" title="Switch to grid layout">Grid</button>
+    <button id="collapse-all-btn" title="Collapse every expanded entry">Collapse all</button>
     <button id="clear-stack-btn" title="Remove all accumulated entries">Clear</button>
     <span id="session-badge">default</span>
   </div>
@@ -397,7 +616,18 @@
 
   <button id="shrink-btn" title="Shrink to corner">⊠</button>
 
-  <div id="reload-toast">Reloading, file changed on disk.</div>
+  <div id="toast-stack">
+    <div id="reload-toast">Reloading, file changed on disk.</div>
+
+    <div id="undo-toast">
+      <span id="undo-toast-msg"></span>
+      <button id="undo-toast-btn">Undo</button>
+    </div>
+  </div>
+
+  <button id="arrival-pill" title="Jump to the newest entries">
+    <span id="arrival-pill-count">1</span> new &#8593;
+  </button>
 
   <div id="expand-overlay" title="Expand window">
     <span id="expand-label">&lt; &gt;</span>
