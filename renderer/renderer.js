@@ -314,8 +314,7 @@ function createAccEntry(id, kind, resolvedUrl, raw) {
     el.executeJavaScript(
       '(function() {' +
       '  try {' +
-      '    var t = (document.title ? document.title + " — " : "") +' +
-      '            (document.body ? document.body.innerText : "");' +
+      '    var t = (document.body ? document.body.innerText : "");' +
       '    return JSON.stringify({' +
       '      h: Math.ceil(document.documentElement.scrollHeight),' +
       '      title: document.title,' +
@@ -698,7 +697,7 @@ function teardownAccGuest(entry) {
 // taken out of flow and made invisible, so it contributes nothing to the
 // wrap, the stack measurement or the window sizing.
 function hideAccGuestEl(el) {
-  el.style.display = 'block';
+  el.style.display = 'flex';
   el.style.position = 'absolute';
   el.style.visibility = 'hidden';
 }
