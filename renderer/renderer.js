@@ -331,7 +331,11 @@ function createAccEntry(id, kind, resolvedUrl, raw) {
       // swap before heights are applied below.
       const harvesting = entry.harvest === true;
       entry.harvest = false;
-      finishAccRehydration(entry);
+      // A collapsed entry's keep-alive guest stays hidden: the collapse path
+      // already ended any rehydration, and un-hiding here would only drop the
+      // inline invisibility (the wrap's collapsed rule re-hides it via
+      // display:none, which stops the guest's layout reporting).
+      if (!entry.collapsed) finishAccRehydration(entry);
       // Extraction produced nothing: a harvest guest still tears down (the
       // preview falls back to the filename) rather than lurking hidden.
       if (!res) {
@@ -351,10 +355,13 @@ function createAccEntry(id, kind, resolvedUrl, raw) {
       // A harvest guest loads hidden at zero height — its layout is not the
       // one the user sees, so skip the height/resize work; the expand-time
       // measurement re-runs it on a fresh, visible guest.
+      if (!harvesting) entry.guestReady = true;
       if (!harvesting && info && info.h > 0) {
         el.style.height = `${info.h}px`;
         entry.height = info.h; // reused as the starting height on rehydration
-        updateStackHeight({ growOnly });
+        // A load that landed on a keep-alive collapsed guest stays
+        // height-synced but must not resize the window behind the preview.
+        if (!entry.collapsed) updateStackHeight({ growOnly });
       }
       const text = (info && typeof info.text === 'string' ? info.text : '')
         .replace(/\s+/g, ' ').trim();
@@ -570,6 +577,9 @@ function applyAccHeightReport(id, el, h) {
   if (h === entry.height) return;
   el.style.height = `${h}px`;
   entry.height = h;
+  // A keep-alive collapsed guest stays height-synced while hidden but must
+  // not resize the window behind the collapsed preview.
+  if (entry.collapsed) return;
   scheduleStackHeightUpdate(entry.pendingArrival === true);
 }
 
@@ -652,10 +662,12 @@ setInterval(() => {
 }, 60_000);
 
 // Collapse hides the frame and shows a two-line text preview; the header bar
-// stays so the stack still scans as a list. Collapse also tears the webview
-// guest down, so a renderer process is paid per *expanded* entry, not per
-// entry; the preview keeps the last extracted text (fallback: label). Collapse
-// state is persisted in main's entry list and survives a window reload.
+// stays so the stack still scans as a list. The webview guest is kept alive
+// but hidden (hideAccGuest below), so toggling is a hide/re-show + re-measure
+// instead of a teardown + full webview reload — expand is instant. Tradeoff:
+// every entry keeps its guest process, collapsed ones included. The preview
+// keeps the last extracted text (fallback: label). Collapse state is
+// persisted in main's entry list and survives a window reload.
 // persist=false is for render-time initialization, which mirrors the state
 // main already holds.
 function setAccEntryCollapsed(entry, collapsed, { persist = true, skipHeightUpdate = false } = {}) {
@@ -666,11 +678,15 @@ function setAccEntryCollapsed(entry, collapsed, { persist = true, skipHeightUpda
     // reverts to the collapsed one.
     finishAccRehydration(entry);
     abortAccHarvest(entry); // no-op unless a harvest was in flight
-    teardownAccGuest(entry);
+    hideAccGuest(entry);
   } else {
     // A failed collapsed entry (a failed harvest, say) retries on expand.
     entry.failed = false;
-    rehydrateAccGuest(entry);
+    if (entry.el && entry.el.tagName === 'WEBVIEW') {
+      showAccGuest(entry);
+    } else {
+      rehydrateAccGuest(entry);
+    }
   }
   entry.wrap.classList.toggle('collapsed', collapsed);
   entry.toggleBtn.textContent = collapsed ? '▸' : '▾';
@@ -689,6 +705,51 @@ function teardownAccGuest(entry) {
   if (!entry.el || entry.el.tagName !== 'WEBVIEW') return;
   entry.el.remove();
   entry.el = null;
+}
+
+// Keep-alive collapse: the guest stays alive but out of sight — the same
+// out-of-flow invisible box the harvest and rehydration guests use (a
+// display:none webview may never load or lay out, see hideAccGuestEl), so it
+// contributes nothing to the wrap, the stack measurement or the window
+// sizing. Expand is then a re-show + re-measure, not a reload.
+function hideAccGuest(entry) {
+  const el = entry.el;
+  if (!el || el.tagName !== 'WEBVIEW') return;
+  hideAccGuestEl(el);
+}
+
+// Expand a keep-alive collapsed guest: re-show it and re-sync the height. A
+// guest with no content evidence yet (its load was still in flight when it
+// was collapsed, or it is an in-flight harvest guest being adopted) replays
+// the rehydration preview swap instead of flashing a blank frame.
+function showAccGuest(entry) {
+  const el = entry.el;
+  entry.harvest = false; // adopt an in-flight harvest guest: its measurement takes the normal path
+  // No updateStackHeight here: the caller toggles the wrap's collapsed class
+  // after this and re-measures, so the measurement sees the final state.
+  if (entry.guestReady) {
+    unhideAccGuestEl(el);
+    remeasureAccGuest(entry, el);
+  } else {
+    beginAccRehydration(entry); // the guest is already hidden from the collapse
+  }
+}
+
+// Height re-sync for a re-shown guest: reports that landed while it was
+// hidden kept the element synced, but the window was not resized behind the
+// collapsed preview. Same measurement the did-finish-load path runs, minus
+// the preview/title extraction.
+function remeasureAccGuest(entry, el) {
+  el.executeJavaScript(
+    '(function(){try{return Math.ceil(document.documentElement.scrollHeight)}catch(e){return 0}})()'
+  ).then(h => {
+    const cur = accEntries.get(entry.id);
+    if (!cur || cur.el !== el || entry.collapsed) return;
+    if (!Number.isFinite(h) || h <= 0 || h === entry.height) return;
+    el.style.height = `${h}px`;
+    entry.height = h;
+    updateStackHeight();
+  }).catch(() => {});
 }
 
 // A guest that must load without being seen (a collapsed arrival's preview
@@ -758,19 +819,19 @@ function applyAccEntryZoom(entry) {
 // Rebuild the webview with the entry's resolved src. Height starts from the
 // last measured value (or the default) and the did-finish-load measurement
 // re-runs on the new element — which re-installs the height watcher — so
-// rehydration is the initial load path again.
+// rehydration is the initial load path again. Only guestless entries get
+// here (first expand of a collapsed arrival/harvest, failure retry): a
+// keep-alive collapsed guest is re-shown by showAccGuest instead.
 function rehydrateAccGuest(entry) {
   if (!entry) return;
   if (entry.el) {
-    // Adopt (don't duplicate) a collapsed arrival's in-flight harvest guest:
-    // it keeps loading hidden under the rehydration preview swap, and its
-    // measurement takes the normal path now that harvest is cleared.
-    entry.harvest = false;
-    entry.el.style.height = `${ENTRY_INITIAL_HEIGHT}px`;
-    applyAccEntryZoom(entry);
-    beginAccRehydration(entry);
-    return;
+    // Not a live guest (a failed entry's error note): clear the way for the
+    // rebuilt one.
+    if (entry.el.tagName === 'WEBVIEW') return;
+    entry.el.remove();
+    entry.el = null;
   }
+  entry.guestReady = false;
   const el = createAccEntry(entry.id, entry.kind, entry.url, entry.raw);
   if (entry.height) el.style.height = `${entry.height}px`;
   entry.el = el;
@@ -857,6 +918,7 @@ function addAccumulateEntry(id, resolvedUrl, raw, { scrollToTop = true, collapse
     createdAt: Date.now(),
     src: null, height: null, pendingArrival: growOnly,
     zoomFactor: null, // set by applyZoom in accumulate mode
+    guestReady: false, // set by the did-finish-load measurement (content evidence)
   });
   accMaxId = Math.max(accMaxId, id);
   activeAccId = id; // newest entry is active until something else is interacted with
@@ -1260,16 +1322,18 @@ function nextZoomFactor(direction, current) {
 
 function applyZoom(direction) {
   // Accumulate mode: zoom the active entry's guest (the hidden replace-mode
-  // webview would be a silent no-op). Collapsed/failed entries have no guest
-  // to zoom. The factor is kept on the entry and re-applied when a rehydrated
-  // or restored guest is (re)built — see applyAccEntryZoom.
+  // webview would be a silent no-op). Collapsed/failed entries skip it: the
+  // collapsed keep-alive guest is hidden, so zooming it would still be a
+  // visual no-op. The factor is kept on the entry and re-applied when a
+  // rehydrated or restored guest is (re)built — see applyAccEntryZoom.
   if (inAccumulateMode) {
     const entry = activeAccEntry();
     const el = entry && entry.el;
-    if (!el || el.tagName !== 'WEBVIEW') {
-      // Collapsed/failed entry: no guest to zoom. Say so instead of doing
-      // nothing silently — same tooltip as the copy feedback, centered in
-      // the window since keyboard zoom has no click to anchor to.
+    // A collapsed entry's keep-alive guest is hidden — zooming it would still
+    // be a visual no-op. Say so instead of doing nothing silently — same
+    // tooltip as the copy feedback, centered in the window since keyboard
+    // zoom has no click to anchor to.
+    if (!el || el.tagName !== 'WEBVIEW' || entry.collapsed) {
       showCopyTooltip('Zoom unavailable — entry is collapsed',
         Math.round(window.innerWidth / 2), Math.round(window.innerHeight / 2), 1500);
       return;
@@ -1329,8 +1393,11 @@ async function reloadAccEntry(entry, message) {
   const stored = accEntries.get(entry.id);
   if (!stored || stored.el !== entry.el) return;
   if (entry.collapsed) {
-    // No live guest: refresh the stored src so the next expand loads fresh
-    // content (a url entry's src is unchanged, so expand is the reload).
+    // Refresh the stored src so the next expand loads fresh content (a url
+    // entry's src is unchanged, so expand is the reload). A keep-alive
+    // collapsed guest is reloaded hidden right here, so expand re-shows the
+    // fresh content instead of a stale frame; a guestless collapsed entry
+    // (post-harvest teardown) picks the refreshed src up on rehydration.
     if (entry.kind !== 'url') {
       try {
         entry.src = await resolveEntrySrc(entry.kind, entry.url, entry.raw);
@@ -1339,18 +1406,30 @@ async function reloadAccEntry(entry, message) {
         return;
       }
     }
+    if (entry.el && entry.el.tagName === 'WEBVIEW') {
+      entry.guestReady = false;
+      if (entry.kind === 'url') {
+        entry.el.reload();
+      } else {
+        entry.el.setAttribute('src', entry.src);
+      }
+    }
     showReloadToast(message);
     return;
   }
   if (!entry.el || entry.el.tagName !== 'WEBVIEW') return;
   const el = entry.el; // captured before the await: a collapse during the markdown resolve tears the guest down (entry.el becomes null)
   if (entry.kind === 'url') {
+    entry.guestReady = false; // collapse mid-reload replays the preview swap on expand
     el.reload();
   } else {
     try {
       const src = await resolveEntrySrc(entry.kind, entry.url, entry.raw);
       entry.src = src;
-      if (accEntries.get(entry.id)?.el === el) el.setAttribute('src', src);
+      if (accEntries.get(entry.id)?.el === el) {
+        entry.guestReady = false;
+        el.setAttribute('src', src);
+      }
     } catch (_) {
       markAccEntryFailed(entry.id, entry.raw);
       return;
