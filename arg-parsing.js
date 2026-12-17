@@ -30,12 +30,38 @@ function parseSessionName(argv) {
   return flag ? flag.slice('--viewer-session='.length) : 'default';
 }
 
+function parseListDisplays(argv) {
+  return argv.includes('--list-displays');
+}
+
+function parseFocus(argv) {
+  return argv.includes('--focus');
+}
+
+// Returns the 0-based display index when --display carries a valid non-negative
+// integer ('--display=1' or '--display 1'), NaN when the flag is present but
+// its value is not a non-negative integer, and null when the flag is absent.
+// The NaN case is distinct so main.js can exit with an error instead of
+// silently falling back to the primary display.
+function parseDisplayIndex(argv) {
+  const strictInt = (raw) => {
+    const val = parseInt(raw, 10);
+    return String(val) === String(raw) && val >= 0 ? val : NaN;
+  };
+  const pair = argv.find(a => a.startsWith('--display='));
+  if (pair) return strictInt(pair.slice('--display='.length));
+  const idx = argv.indexOf('--display');
+  if (idx === -1) return null;
+  if (argv[idx + 1] === undefined) return NaN;
+  return strictInt(argv[idx + 1]);
+}
+
 function parseFileArg(argv) {
-  // Skip the values that follow --session/-s and --exit-after-delay so they
-  // aren't mistaken for a file path
+  // Skip the values that follow --session/-s, --exit-after-delay, and --display
+  // so they aren't mistaken for a file path
   const skip = new Set();
   for (let i = 0; i < argv.length; i++) {
-    const isFlagWithValue = argv[i] === '--session' || argv[i] === '-s' || argv[i] === '--exit-after-delay';
+    const isFlagWithValue = argv[i] === '--session' || argv[i] === '-s' || argv[i] === '--exit-after-delay' || argv[i] === '--display';
     if (isFlagWithValue && argv[i + 1]) {
       skip.add(argv[i + 1]);
     }
@@ -58,6 +84,9 @@ function normalizeFlagPairs(args) {
     } else if (args[i] === '--exit-after-delay' && args[i + 1]) {
       normalizedArgs.push(`--exit-after-delay=${args[i + 1]}`);
       i++;
+    } else if (args[i] === '--display' && args[i + 1]) {
+      normalizedArgs.push(`--display=${args[i + 1]}`);
+      i++;
     } else {
       normalizedArgs.push(args[i]);
     }
@@ -71,5 +100,8 @@ module.exports = {
   parseReplace,
   parseSessionName,
   parseFileArg,
+  parseListDisplays,
+  parseFocus,
+  parseDisplayIndex,
   normalizeFlagPairs,
 };

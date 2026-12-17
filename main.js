@@ -57,9 +57,50 @@ const {
   parseReplace,
   parseSessionName,
   parseFileArg,
+  parseListDisplays,
+  parseFocus,
+  parseDisplayIndex,
 } = require('./arg-parsing');
 
 const sessionName = parseSessionName(process.argv);
+
+// Set during app.whenReady when --display names a valid display; createWindow
+// centers the new window in that display's workArea. Index maps to
+// screen.getAllDisplays() order, the same order --list-displays prints.
+let preferredDisplayIndex = null;
+
+// Window launches do not steal keyboard focus by default: the window shows
+// inactive (showInactive) and the app is not activated. --focus opts back
+// into the classic launch behavior (window shown focused, app activated).
+let focusOnLaunch = false;
+
+// One plain line per connected display, in screen.getAllDisplays() order (the
+// order --display indexes into). Scriptable: no headers, no color.
+function printDisplays() {
+  const primaryId = screen.getPrimaryDisplay().id;
+  screen.getAllDisplays().forEach((display, index) => {
+    const { x, y, width, height } = display.bounds;
+    const { width: wx, height: wy } = display.workArea;
+    const primary = display.id === primaryId ? 'primary' : '        ';
+    const label = display.label ? ` ${display.label}` : '';
+    console.log(`${index}: ${primary} x=${x} y=${y} ${width}x${height} (work ${wx}x${wy})${label}`);
+  });
+}
+
+// Validate --display against the connected displays. Exits the app on an
+// invalid or out-of-range index; returns the index (or null) otherwise.
+function resolveDisplayIndex(userArgs) {
+  const requested = parseDisplayIndex(userArgs);
+  if (requested === null) return null;
+  const displayCount = screen.getAllDisplays().length;
+  if (Number.isNaN(requested) || requested >= displayCount) {
+    const valid = Array.from({ length: displayCount }, (_, i) => i).join(', ');
+    console.error(`Invalid --display index. Valid indices: ${valid} (run --list-displays to list displays).`);
+    app.exit(1);
+    return undefined;
+  }
+  return requested;
+}
 
 // ── Recent files (manual JSON, no electron-store) ──────────────────────────
 
@@ -380,7 +421,20 @@ function retargetAccumulate() {
 function createWindow(initialTarget) {
   BrowserWindow.getAllWindows().forEach(w => w.show());
 
-  const { width: sw, height: sh } = screen.getPrimaryDisplay().workAreaSize;
+  let workArea;
+  let width = 900;
+  let height = 700;
+  if (preferredDisplayIndex !== null) {
+    // --display <n>: center within that display's workArea (workArea x/y can
+    // be negative — a monitor left of the primary). Clamp the default size to
+    // the workArea so a small display still gets a fully on-screen window.
+    workArea = screen.getAllDisplays()[preferredDisplayIndex].workArea;
+    width = Math.min(width, workArea.width);
+    height = Math.min(height, workArea.height);
+  } else {
+    const { width: sw, height: sh } = screen.getPrimaryDisplay().workAreaSize;
+    workArea = { x: 0, y: 0, width: sw, height: sh };
+  }
 
   // Resolve before the window loads so get-url IPC finds it immediately
   if (initialTarget) {
@@ -402,13 +456,16 @@ function createWindow(initialTarget) {
   }
 
   mainWindow = new BrowserWindow({
-    width: 900,
-    height: 700,
-    x: Math.round((sw - 900) / 2),
-    y: Math.round((sh - 700) / 2),
+    width,
+    height,
+    x: workArea.x + Math.round((workArea.width - width) / 2),
+    y: workArea.y + Math.round((workArea.height - height) / 2),
     alwaysOnTop: true,
     titleBarStyle: 'hidden',
     trafficLightPosition: { x: 8, y: 8 },
+    // Default (no --focus): defer showing so the window can be shown
+    // inactive on ready-to-show instead of activating the app on launch.
+    show: focusOnLaunch,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -416,6 +473,18 @@ function createWindow(initialTarget) {
       webviewTag: true,
     },
   });
+
+  if (!focusOnLaunch) {
+    mainWindow.once('ready-to-show', () => {
+      if (mainWindow) mainWindow.showInactive();
+    });
+  } else {
+    // A detached CLI spawn does not activate the app on its own; --focus is
+    // an explicit ask, so force activation.
+    mainWindow.once('ready-to-show', () => {
+      app.focus({ steal: true });
+    });
+  }
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
@@ -683,8 +752,9 @@ app.setAboutPanelOptions({
   applicationVersion: '1.1.1',
 });
 
-// Single instance lock
-const gotLock = app.requestSingleInstanceLock();
+// Single instance lock. --list-displays skips the lock: it prints and exits,
+// so it must work even when a viewer session already holds the lock.
+const gotLock = parseListDisplays(process.argv) || app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
@@ -733,6 +803,20 @@ if (!gotLock) {
     const rawArg = parseFileArg(userArgs);
     const exitDelay = parseExitAfterDelay(userArgs);
     accumulateMode = !parseReplace(userArgs);
+
+    // --list-displays wins over --display: it prints the inventory and exits
+    // without opening a window.
+    if (parseListDisplays(userArgs)) {
+      printDisplays();
+      app.exit(0);
+      return;
+    }
+
+    const displayIndex = resolveDisplayIndex(userArgs);
+    if (displayIndex === undefined) return; // invalid: app.exit(1) already called
+    preferredDisplayIndex = displayIndex;
+    focusOnLaunch = parseFocus(userArgs);
+
     buildMenu();
     createWindow(rawArg || null);
 

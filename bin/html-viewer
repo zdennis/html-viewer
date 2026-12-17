@@ -48,6 +48,13 @@ Options:
   --accumulate               Accepted for compatibility; accumulate is the
                              default
   --exit-after-delay <secs>  Automatically quit after N seconds
+  --list-displays            Print connected displays (0-based index, primary
+                             flag, bounds, workArea) and exit
+  --display <n>              Open the window on display index n (same order
+                             as --list-displays); new sessions only
+  --focus                    Show the window focused and activate the app
+                             (default: the window appears without taking
+                             keyboard focus)
   -v, --version              Print version and exit
   -h, --help                 Show this help message
   help                       Show this help message
@@ -85,17 +92,46 @@ const userDataDir = path.join(os.homedir(), '.html-viewer', 'sessions', sessionN
 const electronBin = require('electron');
 const appDir = path.join(__dirname, '..');
 
+// --list-displays prints to stdout and exits, so it runs in the foreground
+// with inherited stdio and its exit code propagates. --display can exit
+// non-zero with an error message (invalid index), so its stdio is inherited
+// too and the wrapper waits briefly for a startup failure; if the app is
+// still running after that grace period it detaches so an open window does
+// not hold the terminal.
+const listDisplays = args.includes('--list-displays');
+const usesDisplay = args.some(a => a === '--display' || a.startsWith('--display='));
+const inheritsStdio = listDisplays || usesDisplay;
+
 const child = spawn(electronBin, [
   `--user-data-dir=${userDataDir}`,
   appDir,
   `--viewer-session=${sessionName}`,
   ...normalizedArgs,
 ], {
-  detached: true,
-  stdio: 'ignore',
+  detached: !inheritsStdio,
+  stdio: inheritsStdio ? 'inherit' : 'ignore',
 });
 child.on('error', (err) => {
   console.error('Failed to launch html-viewer:', err.message);
   process.exit(1);
 });
-child.unref();
+if (listDisplays) {
+  child.on('exit', (code) => process.exit(code ?? 1));
+} else if (usesDisplay) {
+  // Startup failures (bad --display index) exit well inside this window.
+  let settled = false;
+  child.on('exit', (code) => {
+    if (!settled && code) {
+      settled = true;
+      process.exit(code);
+    }
+  });
+  setTimeout(() => {
+    if (!settled) {
+      settled = true;
+      child.unref();
+    }
+  }, 2000);
+} else {
+  child.unref();
+}

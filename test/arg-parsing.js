@@ -12,6 +12,9 @@ const {
   parseReplace,
   parseSessionName,
   parseFileArg,
+  parseListDisplays,
+  parseFocus,
+  parseDisplayIndex,
   normalizeFlagPairs,
 } = require('../arg-parsing');
 
@@ -78,6 +81,52 @@ assert.strictEqual(
   parseFileArg(['--session', 'smoke', '--accumulate', 'file.html']),
   'file.html',
   'combine flags and file'
+);
+
+// ── parseListDisplays ───────────────────────────────────────────────────────
+
+assert.strictEqual(parseListDisplays(['--list-displays']), true, 'flag present');
+assert.strictEqual(parseListDisplays(['file.html']), false, 'flag absent');
+assert.strictEqual(parseListDisplays(['--display', '1']), false, 'does not match --display');
+
+// ── parseFocus ──────────────────────────────────────────────────────────────
+
+assert.strictEqual(parseFocus(['--focus']), true, 'flag present');
+assert.strictEqual(parseFocus(['file.html']), false, 'flag absent (no-focus is the default)');
+assert.strictEqual(parseFocus(['--focusx']), false, 'no prefix matching');
+
+// ── parseDisplayIndex ───────────────────────────────────────────────────────
+
+assert.strictEqual(parseDisplayIndex(['--display', '1']), 1, 'space form');
+assert.strictEqual(parseDisplayIndex(['--display=1']), 1, 'equals form');
+assert.strictEqual(parseDisplayIndex(['--display', '0']), 0, 'index 0 is valid');
+assert.strictEqual(parseDisplayIndex(['file.html']), null, 'absent flag is null, not 0');
+assert.strictEqual(parseDisplayIndex([]), null, 'empty argv');
+assert.ok(Number.isNaN(parseDisplayIndex(['--display', 'abc'])), 'non-numeric value is NaN');
+assert.ok(Number.isNaN(parseDisplayIndex(['--display', '1.5'])), 'non-integer value is NaN');
+assert.ok(Number.isNaN(parseDisplayIndex(['--display', '-1'])), 'negative value is NaN');
+assert.ok(Number.isNaN(parseDisplayIndex(['--display', '1x'])), 'trailing garbage is NaN');
+assert.ok(Number.isNaN(parseDisplayIndex(['--display'])), 'flag with no value is NaN');
+
+// ── parseFileArg with --display ─────────────────────────────────────────────
+
+assert.strictEqual(
+  parseFileArg(['--display', '1', 'file.html']),
+  'file.html',
+  'skips --display value'
+);
+assert.strictEqual(
+  parseFileArg(['--display=1', 'file.html']),
+  'file.html',
+  'equals-form --display is skipped as a token'
+);
+
+// ── normalizeFlagPairs with --display ───────────────────────────────────────
+
+assert.deepStrictEqual(
+  normalizeFlagPairs(['--display', '1', 'file.html']),
+  ['--display=1', 'file.html'],
+  '--display pair collapses to equals form'
 );
 
 // ── normalizeFlagPairs ──────────────────────────────────────────────────────
