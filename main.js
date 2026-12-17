@@ -747,7 +747,7 @@ ipcMain.handle('window-expand', (event, { x, y, width, height }) => {
 
 app.setAboutPanelOptions({
   applicationName: 'HTML Viewer',
-  applicationVersion: '1.1.1',
+  applicationVersion: '1.2.0',
 });
 
 // Single instance lock. --list-displays skips the lock: it prints and exits,
