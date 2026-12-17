@@ -351,13 +351,11 @@ function accumulateInWindow(raw) {
   syncFileWatchers();
   addRecent(raw);
   buildMenu();
-  // New entries arrive collapsed once the stack is non-empty, so a multi-entry
-  // session reads as a collapsed-preview list; the first entry expands.
   const entry = {
     id: ++accumulateSeq,
     url: resolved,
     raw,
-    collapsed: accumulateEntries.length > 0,
+    collapsed: false,
   };
   accumulateEntries.push(entry);
   if (mainWindow) mainWindow.webContents.send('accumulate-url', entry);
@@ -375,7 +373,7 @@ function convertToAccumulate() {
       id: ++accumulateSeq,
       url: targetUrl,
       raw: rawTarget,
-      collapsed: accumulateEntries.length > 0,
+      collapsed: false,
     });
   }
   syncFileWatchers();
@@ -448,7 +446,7 @@ function createWindow(initialTarget) {
         id: ++accumulateSeq,
         url: targetUrl,
         raw: initialTarget,
-        collapsed: accumulateEntries.length > 0,
+        collapsed: false,
       });
     } else {
       pushNav(targetUrl, initialTarget);
